@@ -6245,6 +6245,21 @@ class TestPeftWarmStart:
         with pytest.raises(ValueError, match="normalize_moe_lora"):
             _validate_peft_restore_config(str(iter_dir), self._peft_cfg())
 
+    def test_validate_config_separate_gate_up_mismatch_raises(self, tmp_path):
+        """Catches a warm start that loads fused gate_up expert adapters into
+        separate gate and up ones (or back): the layouts differ in keys."""
+        from nemo_rl.models.megatron.setup import _validate_peft_restore_config
+
+        donor_section = self._peft_cfg(
+            experts_shared_outer_loras=True,
+            experts_shared_outer_separate_gate_up=True,
+        )
+        iter_dir = self._make_donor_iter_dir(tmp_path, donor_section)
+        with pytest.raises(ValueError, match="experts_shared_outer_separate_gate_up"):
+            _validate_peft_restore_config(
+                str(iter_dir), self._peft_cfg(experts_shared_outer_loras=True)
+            )
+
     def test_validate_config_absent_moe_shaping_keys_pass(self, tmp_path):
         """Donors saved before these bridge fields existed are not blocked."""
         from nemo_rl.models.megatron.setup import _validate_peft_restore_config
@@ -6596,9 +6611,7 @@ class TestPeftWarmStart:
             model[0], filtered_state_dict["model"], False
         )
 
-    def _run_policy_setup(
-        self, tmp_path, *, resume_exists, share_expert_adapters: bool | None = None
-    ):
+    def _run_policy_setup(self, tmp_path, *, resume_exists, **peft_overrides):
         """Run setup_model_and_optimizer with PEFT warm start configured.
 
         Returns the warm-start hook factory mock and the actual pre-wrap hooks
@@ -6606,9 +6619,7 @@ class TestPeftWarmStart:
         """
         import nemo_rl.models.megatron.setup as setup_mod
 
-        peft_cfg = self._peft_cfg()
-        if share_expert_adapters is not None:
-            peft_cfg["share_expert_adapters"] = share_expert_adapters
+        peft_cfg = self._peft_cfg(**peft_overrides)
         donor_iter_dir = self._make_donor_iter_dir(tmp_path, peft_cfg)
 
         mock_state = MagicMock()
@@ -6710,6 +6721,22 @@ class TestPeftWarmStart:
         _, _, peft = self._run_policy_setup(tmp_path, resume_exists=False)
         assert peft.share_expert_adapters is True
 
+    def test_policy_and_reference_forward_shared_outer_expert_layouts(self, tmp_path):
+        """Catches a LoRA built without the shared-outer layout keys: the
+        policy or the reference would get one adapter per expert instead."""
+        layouts = {
+            "experts_shared_outer_loras": True,
+            "experts_shared_outer_separate_gate_up": True,
+        }
+        _, _, peft = self._run_policy_setup(
+            tmp_path / "policy", resume_exists=False, **layouts
+        )
+        mock_hook, _ = self._run_reference_setup(tmp_path / "reference", **layouts)
+        reference_peft = mock_hook.call_args.args[0].peft
+        for lora in (peft, reference_peft):
+            assert lora.experts_shared_outer_loras is True
+            assert lora.experts_shared_outer_separate_gate_up is True
+
     def test_reference_warm_start_hook_appended_unconditionally(self, tmp_path):
         """The reference model warm-starts even when the policy resumes.
 
@@ -6719,9 +6746,22 @@ class TestPeftWarmStart:
         drops the reference hook produces a silently wrong KL anchor rather
         than a crash.
         """
+        mock_hook, donor_iter_dir = self._run_reference_setup(
+            tmp_path, share_expert_adapters=False
+        )
+        mock_hook.assert_called_once()
+        # The hook receives the resolved donor iteration directory.
+        assert mock_hook.call_args.args[2] == str(donor_iter_dir)
+        assert mock_hook.call_args.args[0].peft.share_expert_adapters is False
+
+    def _run_reference_setup(self, tmp_path, **peft_overrides):
+        """Run setup_reference_model_state with PEFT warm start configured.
+
+        Returns the warm-start hook factory mock and the donor directory.
+        """
         import nemo_rl.models.megatron.setup as setup_mod
 
-        peft_cfg = self._peft_cfg(share_expert_adapters=False)
+        peft_cfg = self._peft_cfg(**peft_overrides)
         donor_iter_dir = self._make_donor_iter_dir(tmp_path, peft_cfg)
 
         megatron_cfg = MagicMock()
@@ -6763,11 +6803,7 @@ class TestPeftWarmStart:
                 megatron_cfg=megatron_cfg,
                 pretrained_path="/path/to/pretrained",
             )
-
-        mock_hook.assert_called_once()
-        # The hook receives the resolved donor iteration directory.
-        assert mock_hook.call_args.args[2] == str(donor_iter_dir)
-        assert mock_hook.call_args.args[0].peft.share_expert_adapters is False
+        return mock_hook, donor_iter_dir
 
 
 @pytest.mark.mcore
