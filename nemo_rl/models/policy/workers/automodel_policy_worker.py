@@ -111,7 +111,10 @@ from nemo_rl.models.policy.utils import (
     materialize_refit_tensor,
     send_hf_buckets_via_ipc_actor_impl,
 )
-from nemo_rl.models.policy.workers.base_policy_worker import AbstractPolicyWorker
+from nemo_rl.models.policy.workers.base_policy_worker import (
+    AbstractPolicyWorker,
+    maybe_seed_from_config,
+)
 from nemo_rl.models.policy.workers.checkpoint_engine import (
     AutomodelCheckpointEngineSendMixin,
     PolicyCheckpointEngineMixin,
@@ -670,6 +673,10 @@ class AutomodelPolicyWorkerImpl(
         # OTel providers are process-global, so the driver's setup does not
         # reach this actor. No-op unless telemetry is enabled.
         init_telemetry_worker()
+
+        # Seed before ANY model construction: the adapter initializer is
+        # drawn here, in this process, under torch's global RNG.
+        maybe_seed_from_config(config, "AutomodelPolicyWorker")
 
         # Store configuration
         self.cfg = config
