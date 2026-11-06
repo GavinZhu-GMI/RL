@@ -1851,6 +1851,13 @@ class VllmAsyncGenerationWorkerImpl(
             return {"status": "ok"}
 
         app = self._setup_vllm_openai_api_server(app)
+        from nemo_rl.models.generation.vllm.tinkercloud_routes import (
+            register_tinkercloud_routes,
+        )
+
+        register_tinkercloud_routes(
+            app, self._http_engine_client, self, self._engine_loop
+        )
         if self._sparse_refit_receiver is not None:
             self._sparse_refit_receiver.setup_api_server(app)
         # Present only when the driver generated a key (vllm_cfg.http_server_api_key_required).
