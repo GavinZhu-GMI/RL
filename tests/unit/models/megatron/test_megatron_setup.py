@@ -6305,6 +6305,17 @@ class TestPeftWarmStart:
                 str(iter_dir), self._peft_cfg(experts_shared_outer_loras=True)
             )
 
+    def test_validate_config_split_qkv_mismatch_raises(self, tmp_path):
+        """Catches a warm start that loads a fused linear_qkv adapter into
+        separate q, k, v ones (or back): the layouts differ in keys."""
+        from nemo_rl.models.megatron.setup import _validate_peft_restore_config
+
+        iter_dir = self._make_donor_iter_dir(
+            tmp_path, self._peft_cfg(split_qkv_adapters=True)
+        )
+        with pytest.raises(ValueError, match="split_qkv_adapters"):
+            _validate_peft_restore_config(str(iter_dir), self._peft_cfg())
+
     def test_validate_config_absent_moe_shaping_keys_pass(self, tmp_path):
         """Donors saved before these bridge fields existed are not blocked."""
         from nemo_rl.models.megatron.setup import _validate_peft_restore_config
@@ -6766,12 +6777,13 @@ class TestPeftWarmStart:
         _, _, peft = self._run_policy_setup(tmp_path, resume_exists=False)
         assert peft.share_expert_adapters is True
 
-    def test_policy_and_reference_forward_shared_outer_expert_layouts(self, tmp_path):
-        """Catches a LoRA built without the shared-outer layout keys: the
-        policy or the reference would get one adapter per expert instead."""
+    def test_policy_and_reference_forward_adapter_layouts(self, tmp_path):
+        """Catches a LoRA built without the layout keys: the policy or the
+        reference would get one adapter per expert, or one fused qkv adapter."""
         layouts = {
             "experts_shared_outer_loras": True,
             "experts_shared_outer_separate_gate_up": True,
+            "split_qkv_adapters": True,
         }
         _, _, peft = self._run_policy_setup(
             tmp_path / "policy", resume_exists=False, **layouts
@@ -6779,8 +6791,8 @@ class TestPeftWarmStart:
         mock_hook, _ = self._run_reference_setup(tmp_path / "reference", **layouts)
         reference_peft = mock_hook.call_args.args[0].peft
         for lora in (peft, reference_peft):
-            assert lora.experts_shared_outer_loras is True
-            assert lora.experts_shared_outer_separate_gate_up is True
+            for key in layouts:
+                assert getattr(lora, key) is True, key
 
     def test_reference_warm_start_hook_appended_unconditionally(self, tmp_path):
         """The reference model warm-starts even when the policy resumes.
