@@ -98,6 +98,80 @@ def test_dtensor_v2_update_moe_gate_bias_noop_when_unsupported():
     DTensorPolicyWorkerV2Impl._update_moe_gate_bias_if_supported(worker)
 
 
+@pytest.mark.automodel
+@pytest.mark.skipif(not NEMO_AUTOMODEL_AVAILABLE, reason="nemo_automodel not available")
+@pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="train() counts the batch on CUDA"
+)
+@pytest.mark.parametrize(
+    "grad_norm, steps",
+    [(float("inf"), 0), (float("nan"), 0), (1.5, 1)],
+    ids=["inf", "nan", "finite"],
+)
+def test_dtensor_v2_non_finite_grad_norm_takes_no_step(monkeypatch, grad_norm, steps):
+    """train() steps the optimizer and the MoE routing bias only on a finite clipped norm.
+
+    A step on an inf or NaN norm writes NaN into every parameter; the caller gets the
+    norm back either way and decides what a skipped step means.
+    """
+    from nemo_rl.models.policy.workers import dtensor_policy_worker_v2 as worker_module
+
+    worker = object.__new__(DTensorPolicyWorkerV2Impl)
+    worker.cfg = {"train_global_batch_size": 2, "train_micro_batch_size": 2}
+    worker.model = MagicMock()
+    worker.optimizer = MagicMock()
+    worker.scheduler = MagicMock()
+    worker.dp_size = worker.cp_size = 1
+    worker.dp_mesh = MagicMock()
+    worker.device_mesh = worker.cp_mesh = worker.tp_mesh = worker.moe_mesh = None
+    worker.enable_seq_packing = False
+    worker.sampling_params = None
+    worker.dtype = torch.float32
+    worker.autocast_enabled = False
+    worker.tokenizer = None
+    worker._is_reward_model = False
+    worker.allow_flash_attn_args = False
+    worker.max_grad_norm = 1.0
+
+    data = MagicMock()
+    data.size = 2
+    data.to.return_value = data
+
+    monkeypatch.setattr(torch.cuda.nvtx, "range_push", lambda _name: None)
+    monkeypatch.setattr(torch.cuda.nvtx, "range_pop", lambda: None)
+    monkeypatch.setattr(torch.distributed, "all_reduce", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker_module, "check_sequence_dim", lambda *a, **k: (1, None))
+    monkeypatch.setattr(worker_module, "LossPostProcessor", MagicMock())
+    monkeypatch.setattr(
+        worker_module,
+        "process_global_batch",
+        lambda *a, **k: {
+            "batch": data,
+            "global_valid_seqs": torch.tensor(2.0),
+            "global_valid_toks": torch.tensor(8.0),
+        },
+    )
+    monkeypatch.setattr(
+        worker_module, "get_microbatch_iterator", lambda *a, **k: (iter(()), 0)
+    )
+    monkeypatch.setattr(worker_module, "automodel_forward_backward", lambda **k: [])
+    monkeypatch.setattr(
+        worker_module, "scale_grads_and_clip_grad_norm", lambda *a, **k: grad_norm
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "aggregate_training_statistics",
+        lambda **k: {"grad_norm": k["grad_norm"]},
+    )
+
+    result = DTensorPolicyWorkerV2Impl.train(worker, data, loss_fn=MagicMock())
+
+    assert worker.optimizer.step.call_count == steps
+    assert worker.model.update_moe_gate_bias.call_count == steps
+    returned = result["grad_norm"].item()
+    assert returned == grad_norm or (returned != returned and grad_norm != grad_norm)
+
+
 def create_test_config(
     model_name: str,
     tp: int = 1,
