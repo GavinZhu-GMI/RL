@@ -558,9 +558,16 @@ class DTensorPolicyWorkerV2Impl(
                         grad_norm, device="cpu", dtype=torch.float32
                     )
 
-                    # Update parameters and the non-gradient MoE routing bias.
-                    self.optimizer.step()
-                    self._update_moe_gate_bias_if_supported()
+                    # Update parameters and the non-gradient MoE routing bias, unless the
+                    # norm the clip returned is not finite: the clip scales by it, which
+                    # turns every gradient into NaN for a NaN norm and each inf one for an
+                    # inf norm. With clipping off the clip returns 0.0 and nothing is
+                    # skipped. train() returns the last global batch's norm, so a caller
+                    # reads a skip only when it sends one. The gate's expert load of a
+                    # skipped batch stays for the next bias update.
+                    if torch.isfinite(grad_norm):
+                        self.optimizer.step()
+                        self._update_moe_gate_bias_if_supported()
 
                 losses.append(torch.tensor(mb_losses).sum().item())
 
