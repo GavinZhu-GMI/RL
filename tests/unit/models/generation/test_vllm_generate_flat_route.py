@@ -37,6 +37,8 @@ from nemo_rl.models.generation.vllm.tinkercloud_routes import (
 )
 from nemo_rl.models.generation.vllm.vllm_worker_async import _AsyncLLMHTTPClient
 
+pytestmark = pytest.mark.vllm
+
 
 class FakeEngine:
     model_config = "model-config"
