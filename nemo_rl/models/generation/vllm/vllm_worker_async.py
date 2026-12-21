@@ -195,14 +195,15 @@ def _media_items_from_extras(
 
 
 # Paths the bearer-token check protects: the OpenAI-compatible routes this module
-# registers, which NeMo-Gym's model server calls. The sparse-refit routes the
-# receiver registers on the same app carry their own header token
-# (vllm_sparse_refit.setup_api_server) and are not covered.
-HTTP_SERVER_PROTECTED_PATH_PREFIXES = ("/v1/", "/tokenize")
+# registers, which NeMo-Gym's model server calls, and the generate and refit routes
+# of tinkercloud_routes. The sparse-refit routes the receiver registers on the same
+# app carry their own header token (vllm_sparse_refit.setup_api_server) and are not
+# covered.
+HTTP_SERVER_PROTECTED_PATH_PREFIXES = ("/v1/", "/tokenize", "/tinkercloud/")
 
 
 def install_http_server_api_key_check(app: FastAPI, api_key: str) -> None:
-    """Refuse OpenAI-route requests that do not carry ``Authorization: Bearer <api_key>``.
+    """Refuse protected-route requests that do not carry ``Authorization: Bearer <api_key>``.
 
     Registers an HTTP middleware on ``app``. For a request whose path starts with one
     of ``HTTP_SERVER_PROTECTED_PATH_PREFIXES``, the ``Authorization`` header is

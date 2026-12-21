@@ -89,13 +89,22 @@ def _app_with_check(api_key: str) -> TestClient:
     async def refit():
         return {"ok": "refit"}
 
+    @app.post("/tinkercloud/v1/update_weights_from_collective")
+    async def tinkercloud_refit():
+        return {"ok": "tinkercloud"}
+
     install_http_server_api_key_check(app, api_key)
     return TestClient(app)
 
 
 def test_openai_routes_require_the_exact_bearer_token():
     client = _app_with_check("s3cret")
-    for path in ("/v1/chat/completions", "/tokenize"):
+    # the tinkercloud path catches: a refit route any client can trigger with the key required
+    for path in (
+        "/v1/chat/completions",
+        "/tokenize",
+        "/tinkercloud/v1/update_weights_from_collective",
+    ):
         missing = client.post(path)
         assert missing.status_code == 401
         assert missing.json()["error"]["code"] == 401
