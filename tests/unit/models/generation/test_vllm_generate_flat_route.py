@@ -101,7 +101,7 @@ class FakeWorker:
         self.resets += 1
 
 
-def make_routes():
+def make_routes(serves_refit=True):
     """(post, engine, worker, engine_thread); call from a running test loop,
     which plays the engine loop. post sends from another thread."""
     engine_loop = asyncio.get_running_loop()
@@ -112,6 +112,7 @@ def make_routes():
         _AsyncLLMHTTPClient(engine, engine_loop, flat_logprobs=False),
         worker,
         engine_loop,
+        serves_refit=serves_refit,
     )
     client = TestClient(app)
 
@@ -168,7 +169,6 @@ async def test_prompt_logprobs_are_flat_with_none_at_position_zero():
 
 
 @pytest.mark.asyncio
-@pytest.mark.asyncio
 async def test_whole_vocab_logprobs_cover_any_top_k():
     # catches: logprobs=-1 (vLLM's whole vocab) read as fewer than k entries and refused
     post, _, _, _ = make_routes()
@@ -186,6 +186,7 @@ async def test_whole_vocab_logprobs_cover_any_top_k():
     ]
 
 
+@pytest.mark.asyncio
 async def test_invalid_requests_are_rejected_before_the_engine_and_engine_errors_are_400():
     post, engine, _, _ = make_routes()
     r = await post(
@@ -216,3 +217,16 @@ async def test_refit_routes_run_the_worker_methods_on_the_engine_loop():
     # Catches a refit route that awaits the worker's coroutine on the HTTP loop,
     # where it would reach the engine core beside the engine loop's own calls.
     assert worker.threads == [engine_thread] * 3
+
+
+@pytest.mark.asyncio
+async def test_refit_routes_refuse_when_frontends_share_the_socket():
+    # catches: a refit POST that lands on a child frontend, which does not own the engine
+    post, _, worker, _ = make_routes(serves_refit=False)
+    for path in (
+        "/tinkercloud/v1/update_weights_from_collective",
+        "/tinkercloud/v1/reset_prefix_cache",
+    ):
+        r = await post(path)
+        assert r.status_code == 501 and "http_api_server_count=1" in r.json()["error"]
+    assert worker.threads == [] and worker.resets == 0

@@ -1857,7 +1857,11 @@ class VllmAsyncGenerationWorkerImpl(
         )
 
         register_tinkercloud_routes(
-            app, self._http_engine_client, self, self._engine_loop
+            app,
+            self._http_engine_client,
+            self,
+            self._engine_loop,
+            serves_refit=self.cfg["vllm_cfg"].get("http_api_server_count", 1) == 1,
         )
         if self._sparse_refit_receiver is not None:
             self._sparse_refit_receiver.setup_api_server(app)

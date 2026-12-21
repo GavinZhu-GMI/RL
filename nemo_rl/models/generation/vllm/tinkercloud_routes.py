@@ -36,7 +36,7 @@ request in it.
 
 /tinkercloud/v1/update_weights_from_collective and /tinkercloud/v1/reset_prefix_cache
 drive the non-colocated refit from the same app, through the worker's own async
-methods.
+methods; with more than one HTTP frontend they answer 501.
 
 Threads: the app runs on uvicorn's thread and loop, while AsyncLLM's request
 state belongs to the actor's loop (the engine loop). Every engine call these
@@ -137,6 +137,10 @@ def _error(status: int, message: str) -> Response:
     )
 
 
+def _refit_unserved() -> Response:
+    return _error(501, "refit over HTTP needs vllm_cfg.http_api_server_count=1")
+
+
 def _ok(ok: bool) -> Response:
     return Response(msgspec.json.encode(OkBody(ok=ok)), media_type="application/json")
 
@@ -146,11 +150,15 @@ def register_tinkercloud_routes(
     engine_client: Any,
     worker: RefitWorker,
     engine_loop: asyncio.AbstractEventLoop,
+    *,
+    serves_refit: bool,
 ) -> None:
     """Register the routes on ``app``.
 
     ``engine_client`` must run each engine step on ``engine_loop`` (the worker's
     HTTP engine client does); ``worker``'s refit methods are run there too.
+    With ``serves_refit`` false the refit routes answer 501: frontends that share
+    one listening socket cannot route a refit to the worker that owns the engine.
     """
     from vllm.entrypoints.serve.utils.api_utils import with_cancellation
     from vllm.exceptions import VLLMValidationError
@@ -268,6 +276,8 @@ def register_tinkercloud_routes(
         their KV and continue on the new weights. ok is false when any of the
         engine's workers failed to load.
         """
+        if not serves_refit:
+            return _refit_unserved()
         return _ok(await on_engine_loop(worker.update_weights_from_collective_async()))
 
     @app.post("/tinkercloud/v1/reset_prefix_cache")
@@ -277,5 +287,7 @@ def register_tinkercloud_routes(
         Blocks in use stay (vLLM logs it), so the caller's per-version cache
         salt is what keeps a new request off blocks computed by older weights.
         """
+        if not serves_refit:
+            return _refit_unserved()
         await on_engine_loop(worker.reset_prefix_cache_async())
         return _ok(True)
