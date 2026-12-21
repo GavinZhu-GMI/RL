@@ -2295,12 +2295,17 @@ def _create_megatron_config(
             "use_gloo_process_groups"
         ]
 
+    # initialize_megatron reseeds every RNG from rng.seed before the model is built,
+    # and asserts the seed is positive
+    if "seed" in config and config["seed"] <= 0:
+        raise ValueError(
+            f"the Megatron policy needs a positive seed, got {config['seed']}"
+        )
     return ConfigContainer(
         model=model_cfg,
         checkpoint=checkpoint_config,
         logger=LoggerConfig(logging_level=0),
         dist=dist_cfg,
-        # initialize_megatron reseeds every RNG from rng.seed before the model is built
         rng=RNGConfig(seed=config["seed"]) if "seed" in config else RNGConfig(),
         train=TrainingConfig(
             micro_batch_size=1,  # ignored

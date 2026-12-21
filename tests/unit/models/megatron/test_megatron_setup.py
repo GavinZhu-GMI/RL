@@ -3712,10 +3712,16 @@ class TestCreateMegatronConfigSeed:
         assert _dist_config_passed_to_container(cfg, "rng").seed == 7
 
     def test_absent_seed_keeps_the_bridge_default(self):
+        # catches: a container built with no rng, or with seed=None, when the key is absent
         from megatron.bridge.training.config import RNGConfig
 
         rng = _dist_config_passed_to_container(_megatron_config(), "rng")
         assert rng.seed == RNGConfig().seed
+
+    def test_non_positive_seed_is_refused_at_config(self):
+        # catches: seed=0 reaching initialize_megatron's bare assert after the model setup began
+        with pytest.raises(ValueError, match="positive seed"):
+            _dist_config_passed_to_container({**_megatron_config(), "seed": 0}, "rng")
 
 
 @pytest.mark.mcore
