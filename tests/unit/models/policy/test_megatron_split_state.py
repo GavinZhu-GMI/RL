@@ -514,6 +514,16 @@ class TestTrainMicrobatch:
             iterator_kwargs["create_router_padding_mask"] is create_router_padding_mask
         )
 
+    def test_sets_train_mode_for_each_chunk(self, mock_module_symbols):
+        """A logprob call between two chunks sets eval mode; the next chunk must not train in it."""
+        from nemo_rl.algorithms.loss.interfaces import LossType
+
+        w = _make_worker(LossType.TOKEN_LEVEL)
+        w.begin_train_step(loss_fn=w._test_loss_fn)
+        w.model.train.reset_mock()
+        w.train_microbatch(_fake_batch())
+        w.model.train.assert_called_once()
+
     def test_wraps_forward_backward_in_no_sync(self, mock_module_symbols):
         """The single most important assertion in this file. Without the
         no_sync wrap, mcore DDP dispatches a per-call cross-DP reduce on

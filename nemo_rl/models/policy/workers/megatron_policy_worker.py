@@ -2143,6 +2143,8 @@ class MegatronPolicyWorkerImpl(
                 "Direct packed SFT rows are not supported by the split training API"
             )
 
+        # A logprob call between two chunks of the step leaves the model in eval mode.
+        self.model.train()
         state["num_chunks"] += 1
         self._log_gpu_mem("chunk_enter")
         loss_fn = state["loss_fn"]
