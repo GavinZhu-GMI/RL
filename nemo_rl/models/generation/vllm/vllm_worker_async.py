@@ -1856,12 +1856,17 @@ class VllmAsyncGenerationWorkerImpl(
             register_tinkercloud_routes,
         )
 
+        # Child frontends run this method too, on their own host, so the count is
+        # read from the config each of them carries.
+        frontends_share_socket = (
+            self.cfg["vllm_cfg"].get("http_api_server_count", 1) > 1
+        )
         register_tinkercloud_routes(
             app,
             self._http_engine_client,
             self,
             self._engine_loop,
-            serves_refit=self.cfg["vllm_cfg"].get("http_api_server_count", 1) == 1,
+            serves_refit=not frontends_share_socket,
         )
         if self._sparse_refit_receiver is not None:
             self._sparse_refit_receiver.setup_api_server(app)
@@ -1918,7 +1923,7 @@ class VllmAsyncGenerationWorkerImpl(
 
         if reserved_sock is not None:
             sockets = [reserved_sock]
-            if self.cfg["vllm_cfg"].get("http_api_server_count", 1) > 1:
+            if frontends_share_socket:
                 # Frontends share reserved_sock, so a request to it reaches any
                 # one of them; this socket reaches this frontend alone.
                 control_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
