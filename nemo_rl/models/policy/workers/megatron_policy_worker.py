@@ -5244,6 +5244,10 @@ class MegatronPolicyWorkerImpl(
         applied one. Warmup ignores both (OptimizerParamScheduler.get_lr
         interpolates from init_lr).
         """
+        if self.optimizer is None:
+            raise RuntimeError(
+                "set_learning_rate needs a worker built with an optimizer"
+            )
         if self.scheduler.lr_warmup_steps > 0:
             raise ValueError(
                 "set_learning_rate needs a scheduler without warmup, got "

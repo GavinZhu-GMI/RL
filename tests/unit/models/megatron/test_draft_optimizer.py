@@ -156,6 +156,21 @@ def test_set_learning_rate_leaves_a_draft_schedule_alone(draft_schedule: bool) -
     ] == [(1.0e-5,) * 3, (draft_lr,) * 3]
 
 
+def test_set_learning_rate_needs_an_optimizer() -> None:
+    # catches: a worker built without an optimizer failing on its absent
+    # scheduler (AttributeError on None) instead of by name
+    from nemo_rl.models.policy.workers.megatron_policy_worker import (
+        MegatronPolicyWorkerImpl,
+    )
+
+    worker = object.__new__(MegatronPolicyWorkerImpl)
+    worker.optimizer = None
+    worker.scheduler = None
+
+    with pytest.raises(RuntimeError, match="built with an optimizer"):
+        MegatronPolicyWorkerImpl.set_learning_rate(worker, 1.0e-5)
+
+
 def test_draft_optimizer_provider_only_overrides_tagged_parameters() -> None:
     draft_parameter = torch.nn.Parameter(torch.ones(2, 2))
     draft_parameter.grad_norm_group = DRAFT_GRAD_NORM_GROUP
