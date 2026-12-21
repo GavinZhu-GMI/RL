@@ -113,6 +113,10 @@ from nemo_rl.models.megatron.data import (
     get_microbatch_iterator,
     process_global_batch,
 )
+from nemo_rl.models.megatron.draft.optimizer import (
+    _is_draft_parameter,
+    build_draft_optimizer_override_provider,
+)
 from nemo_rl.models.megatron.draft.step_state import (
     DRAFT_LOSS_METRIC_KEY,
     DRAFT_STEP_PAYLOAD_KEY,
@@ -5229,7 +5233,10 @@ class MegatronPolicyWorkerImpl(
                         )
 
     def set_learning_rate(self, learning_rate: float) -> None:
-        """Set the learning rate every param group trains at from now on.
+        """Set the learning rate the policy's param groups train at from now on.
+
+        A draft model with its own optimizer config keeps its schedule: its
+        parameters sit in groups of their own.
 
         The scheduler rewrites each group's lr from its max_lr and min_lr after
         every optimizer step (train() and finish_train_step); pinning both to
@@ -5242,7 +5249,12 @@ class MegatronPolicyWorkerImpl(
                 "set_learning_rate needs a scheduler without warmup, got "
                 f"lr_warmup_steps={self.scheduler.lr_warmup_steps}"
             )
+        draft_has_schedule = (
+            build_draft_optimizer_override_provider(self.cfg.get("draft")) is not None
+        )
         for pg in self.optimizer.param_groups:
+            if draft_has_schedule and all(map(_is_draft_parameter, pg["params"])):
+                continue
             pg["max_lr"] = learning_rate
             pg["min_lr"] = learning_rate
             if torch.is_tensor(pg["lr"]):

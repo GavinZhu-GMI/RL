@@ -120,6 +120,42 @@ def test_draft_optimizer_override_is_opt_in() -> None:
     assert build_draft_optimizer_override_provider(configured_but_disabled) is None
 
 
+@pytest.mark.parametrize("draft_schedule", [True, False])
+def test_set_learning_rate_leaves_a_draft_schedule_alone(draft_schedule: bool) -> None:
+    # catches: the policy lr written over the max_lr and min_lr of a draft
+    # group that has its own schedule; without one the draft follows the policy
+    from nemo_rl.models.policy.workers.megatron_policy_worker import (
+        MegatronPolicyWorkerImpl,
+    )
+
+    draft_parameter = torch.nn.Parameter(torch.ones(2, 2))
+    draft_parameter.grad_norm_group = DRAFT_GRAD_NORM_GROUP
+
+    def group(parameter: torch.nn.Parameter, lr: float) -> dict:
+        return {"params": [parameter], "lr": lr, "max_lr": lr, "min_lr": lr}
+
+    worker = object.__new__(MegatronPolicyWorkerImpl)
+    worker.cfg = {
+        "draft": Eagle3DraftConfig(
+            enabled=True, optimizer={"lr": 3.0e-4} if draft_schedule else None
+        )
+    }
+    worker.scheduler = SimpleNamespace(lr_warmup_steps=0)
+    worker.optimizer = SimpleNamespace(
+        param_groups=[
+            group(torch.nn.Parameter(torch.ones(2, 2)), 1.0e-4),
+            group(draft_parameter, 3.0e-4),
+        ]
+    )
+
+    MegatronPolicyWorkerImpl.set_learning_rate(worker, 1.0e-5)
+
+    draft_lr = 3.0e-4 if draft_schedule else 1.0e-5
+    assert [
+        (pg["lr"], pg["max_lr"], pg["min_lr"]) for pg in worker.optimizer.param_groups
+    ] == [(1.0e-5,) * 3, (draft_lr,) * 3]
+
+
 def test_draft_optimizer_provider_only_overrides_tagged_parameters() -> None:
     draft_parameter = torch.nn.Parameter(torch.ones(2, 2))
     draft_parameter.grad_norm_group = DRAFT_GRAD_NORM_GROUP
