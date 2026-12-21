@@ -364,6 +364,37 @@ def test_cleanup_failure_after_update_requires_recovery(worker, monkeypatch):
         worker.begin_train_step(Mock())
 
 
+@pytest.mark.parametrize(
+    "grad_norm, steps",
+    [(float("inf"), 0), (float("nan"), 0), (1.5, 1)],
+    ids=["inf", "nan", "finite"],
+)
+def test_non_finite_grad_norm_takes_no_step(worker, monkeypatch, grad_norm, steps):
+    """Catches a commit that steps on an inf or NaN clipped norm: the clip scales
+    every gradient by it, so the step writes NaN into the weights."""
+    before = worker.model.weight.detach().clone()
+    worker.begin_train_step(Mock())
+    dispatch(worker)
+    monkeypatch.setattr(
+        implementation, "scale_grads_and_clip_grad_norm", lambda *a, **kw: grad_norm
+    )
+    optimizer_step = Mock(wraps=worker.optimizer.step)
+    gate_bias = Mock()
+    monkeypatch.setattr(worker.optimizer, "step", optimizer_step)
+    monkeypatch.setattr(worker, "_update_moe_gate_bias_if_supported", gate_bias)
+
+    result = worker.finish_train_step()
+
+    assert optimizer_step.call_count == gate_bias.call_count == steps
+    assert torch.equal(before, worker.model.weight) == (steps == 0)
+    torch.testing.assert_close(
+        result["grad_norm"], torch.tensor(grad_norm), equal_nan=True
+    )
+    assert worker.scheduler.last_epoch == 1
+    assert worker.model.weight.grad is None
+    worker.begin_train_step(Mock())  # a skipped step leaves no fence raised
+
+
 @pytest.mark.parametrize("gbs,mbs", [(0, 1), (4, 0), (3, 1), (4, 3)])
 def test_invalid_sizes(worker, gbs, mbs):
     with pytest.raises(ValueError, match="divisible"):

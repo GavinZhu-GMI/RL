@@ -1443,8 +1443,16 @@ class AutomodelPolicyWorkerImpl(
         try:
             self.model.train()
             grad_norm = self._clip_policy_grad_norm()
-            self.optimizer.step()
-            self._update_moe_gate_bias_if_supported()
+            # Update parameters and the non-gradient MoE routing bias, unless the
+            # norm the clip returned is not finite: the clip scales by it, which
+            # turns every gradient into NaN for a NaN norm and each inf one for an
+            # inf norm. With clipping off the clip returns 0.0 and nothing is
+            # skipped. The caller reads a skip from the returned grad_norm. The
+            # scheduler still ticks, and the gate's expert load of a skipped step
+            # stays for the next bias update.
+            if torch.isfinite(grad_norm):
+                self.optimizer.step()
+                self._update_moe_gate_bias_if_supported()
             self.scheduler.step()
             state.metrics["grad_norm"] = grad_norm
         finally:
