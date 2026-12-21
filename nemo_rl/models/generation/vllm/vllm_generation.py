@@ -132,7 +132,7 @@ def http_server_api_key_and_worker_config(
     from ``config``. When the flag is off, no key exists and ``config`` is returned as
     the worker config. When it is on, a random URL-safe key is generated and placed as
     ``vllm_cfg.http_server_api_key`` in a shallow copy of ``config``; the workers
-    receive that copy and refuse OpenAI-route requests without the key. ``config``
+    receive that copy and refuse OpenAI-route and /tinkercloud/ requests without the key. ``config``
     itself is never modified, so the job's saved and logged configuration does not
     carry the key. The flag without an exposed server is a configuration error:
     there would be no server to protect and no key to hand to Gym.
