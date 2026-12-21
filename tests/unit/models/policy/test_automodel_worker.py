@@ -292,6 +292,38 @@ def test_prepare_for_training_restores_optimizer(monkeypatch):
 
 @pytest.mark.automodel
 @pytest.mark.skipif(not NEMO_AUTOMODEL_AVAILABLE, reason="nemo_automodel not available")
+def test_set_learning_rate_outlives_the_scheduler_step():
+    # catches: an lr written only to the param groups, which the next
+    # scheduler.step() rewrites to the configured base lr
+    worker = object.__new__(AutomodelPolicyWorkerImpl)
+    worker.cfg = {}
+    weight = nn.Parameter(torch.zeros(2))
+    worker.optimizer = torch.optim.SGD([weight], lr=1e-4)
+    # the default scheduler of automodel/setup.py
+    worker.scheduler = torch.optim.lr_scheduler.LambdaLR(
+        worker.optimizer, lr_lambda=lambda epoch: 1
+    )
+
+    AutomodelPolicyWorkerImpl.set_learning_rate(worker, 1e-5)
+    for _ in range(2):
+        worker.optimizer.step()
+        worker.scheduler.step()
+
+    assert worker.optimizer.param_groups[0]["lr"] == 1e-5
+
+
+@pytest.mark.automodel
+@pytest.mark.skipif(not NEMO_AUTOMODEL_AVAILABLE, reason="nemo_automodel not available")
+def test_set_learning_rate_refuses_a_configured_scheduler():
+    worker = object.__new__(AutomodelPolicyWorkerImpl)
+    worker.cfg = {"scheduler": {"name": "torch.optim.lr_scheduler.StepLR"}}
+    worker.optimizer = torch.optim.SGD([nn.Parameter(torch.zeros(2))], lr=1e-4)
+    with pytest.raises(ValueError, match="default constant scheduler"):
+        AutomodelPolicyWorkerImpl.set_learning_rate(worker, 1e-5)
+
+
+@pytest.mark.automodel
+@pytest.mark.skipif(not NEMO_AUTOMODEL_AVAILABLE, reason="nemo_automodel not available")
 @pytest.mark.parametrize("keep_train_buffers", [False, True])
 def test_prepare_for_lp_inference_keep_train_buffers(monkeypatch, keep_train_buffers):
     """``keep_train_buffers`` suppresses the optimizer offload and nothing else.

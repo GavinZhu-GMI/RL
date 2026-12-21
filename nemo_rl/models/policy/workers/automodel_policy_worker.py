@@ -2399,13 +2399,25 @@ class AutomodelPolicyWorkerImpl(
         )
 
     def set_learning_rate(self, learning_rate: float) -> None:
-        """Set the learning rate on the optimizer's param groups."""
+        """Set the learning rate every param group trains at from now on.
+
+        The default scheduler (no ``scheduler`` in the config) is a LambdaLR
+        whose factor is 1: each step rewrites a group's lr to its base lr, so
+        the base lrs are set too. A configured schedule would rewrite the lr on
+        its own terms and is refused, as the Megatron worker refuses warmup.
+        """
         if self.optimizer is None:
             raise RuntimeError(
                 "set_learning_rate needs a worker built with an optimizer"
             )
+        if "scheduler" in self.cfg:
+            raise ValueError(
+                "set_learning_rate needs the default constant scheduler; "
+                "the config sets 'scheduler'"
+            )
         for pg in self.optimizer.param_groups:
             pg["lr"] = learning_rate
+        self.scheduler.base_lrs = [learning_rate] * len(self.optimizer.param_groups)
 
     def move_optimizer_to_device(self, device: str | torch.device) -> None:
         for state in self.optimizer.state.values():
