@@ -25,17 +25,24 @@ import math
 import threading
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from vllm.logprobs import Logprob
-from vllm.outputs import CompletionOutput, RequestOutput
-from vllm.sampling_params import RequestOutputKind
 
-from nemo_rl.models.generation.vllm.tinkercloud_routes import (
+# The marker deselects after the module is imported: skip the collection where
+# vllm is not installed.
+pytest.importorskip("vllm")
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from vllm.logprobs import Logprob  # noqa: E402
+from vllm.outputs import CompletionOutput, RequestOutput  # noqa: E402
+from vllm.sampling_params import RequestOutputKind  # noqa: E402
+
+from nemo_rl.models.generation.vllm.tinkercloud_routes import (  # noqa: E402
     CLAMPED_LOGPROB,
     register_tinkercloud_routes,
 )
-from nemo_rl.models.generation.vllm.vllm_worker_async import _AsyncLLMHTTPClient
+from nemo_rl.models.generation.vllm.vllm_worker_async import (  # noqa: E402
+    _AsyncLLMHTTPClient,
+)
 
 pytestmark = pytest.mark.vllm
 
