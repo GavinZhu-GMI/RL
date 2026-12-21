@@ -173,10 +173,7 @@ from nemo_rl.models.policy.utils import (
     make_empty_cache_best_effort_under_expandable_segments,
     send_hf_buckets_via_ipc_actor_impl,
 )
-from nemo_rl.models.policy.workers.base_policy_worker import (
-    AbstractPolicyWorker,
-    maybe_seed_from_config,
-)
+from nemo_rl.models.policy.workers.base_policy_worker import AbstractPolicyWorker
 from nemo_rl.models.policy.workers.checkpoint_engine import (
     MegatronCheckpointEngineSendMixin,
     PolicyCheckpointEngineMixin,
@@ -907,10 +904,6 @@ class MegatronPolicyWorkerImpl(
         # OTel providers are process-global, so the driver's setup does not
         # reach this actor. No-op unless telemetry is enabled.
         init_telemetry_worker()
-
-        # Seed before ANY model construction: the adapter initializer is
-        # drawn here, in this process, under torch's global RNG.
-        maybe_seed_from_config(config, "MegatronPolicyWorker")
 
         self.cfg = config
         self._router_replay_enabled = router_replay_enabled(config)

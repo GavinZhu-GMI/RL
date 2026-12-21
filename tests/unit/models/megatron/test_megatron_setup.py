@@ -3670,12 +3670,14 @@ def _megatron_config(**megatron_overrides: Any) -> dict[str, Any]:
     return {"megatron_cfg": megatron_cfg, "train_global_batch_size": 8}
 
 
-def _dist_config_passed_to_container(config: dict[str, Any]) -> Any:
-    """Return the dist config _create_megatron_config hands to ConfigContainer.
+def _dist_config_passed_to_container(
+    config: dict[str, Any], section: str = "dist"
+) -> Any:
+    """Return the ``section`` config _create_megatron_config hands to ConfigContainer.
 
     The container and sibling sub-config builders are patched so only the
-    DistributedInitConfig branch is exercised; DistributedInitConfig itself
-    stays real so the asserted attribute reflects actual behavior.
+    DistributedInitConfig and RNGConfig branches are exercised; both stay real
+    so the asserted attribute reflects actual behavior.
     """
     # Megatron is optional outside the mcore test lane.
     from nemo_rl.models.megatron.setup import _create_megatron_config
@@ -3697,7 +3699,23 @@ def _dist_config_passed_to_container(config: dict[str, Any]) -> Any:
             dtype=torch.bfloat16,
         )
 
-    return mock_container.call_args.kwargs["dist"]
+    return mock_container.call_args.kwargs[section]
+
+
+@pytest.mark.mcore
+class TestCreateMegatronConfigSeed:
+    """The policy seed reaches the RNGConfig initialize_megatron reseeds from."""
+
+    def test_seed_is_forwarded(self):
+        # catches: a worker-level seed that initialize_megatron overwrites with RNGConfig's default
+        cfg = {**_megatron_config(), "seed": 7}
+        assert _dist_config_passed_to_container(cfg, "rng").seed == 7
+
+    def test_absent_seed_keeps_the_bridge_default(self):
+        from megatron.bridge.training.config import RNGConfig
+
+        rng = _dist_config_passed_to_container(_megatron_config(), "rng")
+        assert rng.seed == RNGConfig().seed
 
 
 @pytest.mark.mcore

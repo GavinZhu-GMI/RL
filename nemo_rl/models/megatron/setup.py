@@ -46,6 +46,7 @@ from megatron.bridge.training.config import (
     DistributedInitConfig,
     LoggerConfig,
     OptimizerConfig,
+    RNGConfig,
     SchedulerConfig,
     TokenizerConfig,
     TrainingConfig,
@@ -2299,6 +2300,8 @@ def _create_megatron_config(
         checkpoint=checkpoint_config,
         logger=LoggerConfig(logging_level=0),
         dist=dist_cfg,
+        # initialize_megatron reseeds every RNG from rng.seed before the model is built
+        rng=RNGConfig(seed=config["seed"]) if "seed" in config else RNGConfig(),
         train=TrainingConfig(
             micro_batch_size=1,  # ignored
             global_batch_size=config["train_global_batch_size"],  # ignored

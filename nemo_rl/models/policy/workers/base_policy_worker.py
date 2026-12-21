@@ -40,7 +40,9 @@ def maybe_seed_from_config(config: Any, where: str) -> None:
     Call this from a worker's ``__init__`` before any model construction.
     ``AbstractPolicyWorker`` deliberately has no ``__init__`` -- the concrete
     workers do not chain to a base constructor -- so this is a free function
-    that each calls explicitly rather than inherited behaviour.
+    that each calls explicitly rather than inherited behaviour. The Megatron
+    worker does not call it: initialize_megatron reseeds every RNG from the
+    container's RNGConfig, which _create_megatron_config builds from the seed.
 
     A config with no ``seed`` key leaves RNG state untouched, so the default
     path is unchanged.
