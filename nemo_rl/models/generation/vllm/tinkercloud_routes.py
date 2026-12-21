@@ -23,9 +23,10 @@ logprobs as {"content": [{"logprob": x}, ...]} (the sampled token's logprob,
 floored to CLAMPED_LOGPROB where vLLM has no finite value, the shape SkyRL's own
 generate route uses); prompt_logprobs is a flat list with None at position 0.
 When the request asks topk_sample_logprobs=k > 0 (with sampling_params.logprobs
->= k) each entry also carries top_logprobs, the k most likely tokens of that
-position best first as [{"token", "logprob"}]; topk_prompt_logprobs=k > 0 (with
-sampling_params.prompt_logprobs >= k) adds prompt_top_logprobs, one such list per
+>= k, or -1 for the whole vocab) each entry also carries top_logprobs, the k most
+likely tokens of that position best first as [{"token", "logprob"}];
+topk_prompt_logprobs=k > 0 (with sampling_params.prompt_logprobs >= k, or -1)
+adds prompt_top_logprobs, one such list per
 prompt position and None at position 0. At k=0 neither key is emitted, so the
 flat shape is unchanged. Encoding is msgspec on both sides of the wire. A client
 disconnect cancels the handler (with_cancellation), which aborts the engine
@@ -123,6 +124,11 @@ def _top_k(position: dict, k: int) -> list[TopLogprob]:
     return [TopLogprob(token=t, logprob=_floored(lp.logprob)) for t, lp in ranked[:k]]
 
 
+def _within(k: int, requested: Optional[int]) -> bool:
+    """Whether vLLM returns at least k entries per position; -1 asks for the whole vocab."""
+    return requested == -1 or k <= (requested or 0)
+
+
 def _error(status: int, message: str) -> Response:
     return Response(
         msgspec.json.encode(ErrorBody(error=message)),
@@ -177,9 +183,9 @@ def register_tinkercloud_routes(
             return _error(
                 422, "topk_sample_logprobs and topk_prompt_logprobs must be >= 0"
             )
-        if k_sample > (params.logprobs or 0):
+        if not _within(k_sample, params.logprobs):
             return _error(422, "topk_sample_logprobs exceeds sampling_params.logprobs")
-        if k_prompt > (params.prompt_logprobs or 0):
+        if not _within(k_prompt, params.prompt_logprobs):
             return _error(
                 422, "topk_prompt_logprobs exceeds sampling_params.prompt_logprobs"
             )

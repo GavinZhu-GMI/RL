@@ -168,6 +168,24 @@ async def test_prompt_logprobs_are_flat_with_none_at_position_zero():
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_whole_vocab_logprobs_cover_any_top_k():
+    # catches: logprobs=-1 (vLLM's whole vocab) read as fewer than k entries and refused
+    post, _, _, _ = make_routes()
+    body = {
+        "token_ids": [1, 2, 3],
+        "topk_sample_logprobs": 2,
+        "sampling_params": {"max_tokens": 2, "logprobs": -1, "detokenize": False},
+    }
+    r = await post("/tinkercloud/v1/generate", json=body)
+    assert r.status_code == 200, r.text
+    (choice,) = r.json()["choices"]
+    assert choice["logprobs"]["content"][0]["top_logprobs"] == [
+        {"token": 3, "logprob": -0.1},
+        {"token": 10, "logprob": -0.5},
+    ]
+
+
 async def test_invalid_requests_are_rejected_before_the_engine_and_engine_errors_are_400():
     post, engine, _, _ = make_routes()
     r = await post(
