@@ -292,13 +292,19 @@ def test_prepare_for_training_restores_optimizer(monkeypatch):
 
 @pytest.mark.automodel
 @pytest.mark.skipif(not NEMO_AUTOMODEL_AVAILABLE, reason="nemo_automodel not available")
-def test_set_learning_rate_outlives_the_scheduler_step():
+@pytest.mark.parametrize("with_draft", [False, True])
+def test_set_learning_rate_outlives_the_scheduler_step(with_draft):
     # catches: an lr written only to the param groups, which the next
-    # scheduler.step() rewrites to the configured base lr
+    # scheduler.step() rewrites to the configured base lr; with_draft catches:
+    # the policy lr written over the draft group's own lr
     worker = object.__new__(AutomodelPolicyWorkerImpl)
     worker.cfg = {}
-    weight = nn.Parameter(torch.zeros(2))
-    worker.optimizer = torch.optim.SGD([weight], lr=1e-4)
+    groups: list[dict] = [{"params": [nn.Parameter(torch.zeros(2))]}]
+    if with_draft:
+        # build_policy_and_draft_optimizer's [policy, draft] groups
+        groups.append({"params": [nn.Parameter(torch.zeros(2))], "lr": 3e-4})
+    worker.draft_model = object() if with_draft else None
+    worker.optimizer = torch.optim.SGD(groups, lr=1e-4)
     # the default scheduler of automodel/setup.py
     worker.scheduler = torch.optim.lr_scheduler.LambdaLR(
         worker.optimizer, lr_lambda=lambda epoch: 1
@@ -309,12 +315,14 @@ def test_set_learning_rate_outlives_the_scheduler_step():
         worker.optimizer.step()
         worker.scheduler.step()
 
-    assert worker.optimizer.param_groups[0]["lr"] == 1e-5
+    lrs = [pg["lr"] for pg in worker.optimizer.param_groups]
+    assert lrs == ([1e-5, 3e-4] if with_draft else [1e-5])
 
 
 @pytest.mark.automodel
 @pytest.mark.skipif(not NEMO_AUTOMODEL_AVAILABLE, reason="nemo_automodel not available")
 def test_set_learning_rate_refuses_a_configured_scheduler():
+    # catches: a configured schedule that silently rewrites the requested lr at its next step
     worker = object.__new__(AutomodelPolicyWorkerImpl)
     worker.cfg = {"scheduler": {"name": "torch.optim.lr_scheduler.StepLR"}}
     worker.optimizer = torch.optim.SGD([nn.Parameter(torch.zeros(2))], lr=1e-4)

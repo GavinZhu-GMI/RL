@@ -2399,7 +2399,7 @@ class AutomodelPolicyWorkerImpl(
         )
 
     def set_learning_rate(self, learning_rate: float) -> None:
-        """Set the learning rate every param group trains at from now on.
+        """Set the learning rate the policy's param groups train at from now on.
 
         The default scheduler (no ``scheduler`` in the config) is a LambdaLR
         whose factor is 1: each step rewrites a group's lr to its base lr, so
@@ -2415,9 +2415,13 @@ class AutomodelPolicyWorkerImpl(
                 "set_learning_rate needs the default constant scheduler; "
                 "the config sets 'scheduler'"
             )
-        for pg in self.optimizer.param_groups:
+        groups = self.optimizer.param_groups
+        # with a draft model the second group is the draft's, on its own lr
+        # (DSPARK_OPTIMIZER_GROUP_NAMES); it keeps that lr
+        policy_groups = groups[:1] if self.draft_model is not None else groups
+        for i, pg in enumerate(policy_groups):
             pg["lr"] = learning_rate
-        self.scheduler.base_lrs = [learning_rate] * len(self.optimizer.param_groups)
+            self.scheduler.base_lrs[i] = learning_rate
 
     def move_optimizer_to_device(self, device: str | torch.device) -> None:
         for state in self.optimizer.state.values():
