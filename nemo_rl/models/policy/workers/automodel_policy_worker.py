@@ -2392,9 +2392,12 @@ class AutomodelPolicyWorkerImpl(
 
     def set_learning_rate(self, learning_rate: float) -> None:
         """Set the learning rate on the optimizer's param groups."""
-        if self.optimizer is not None:
-            for pg in self.optimizer.param_groups:
-                pg["lr"] = learning_rate
+        if self.optimizer is None:
+            raise RuntimeError(
+                "set_learning_rate needs a worker built with an optimizer"
+            )
+        for pg in self.optimizer.param_groups:
+            pg["lr"] = learning_rate
 
     def move_optimizer_to_device(self, device: str | torch.device) -> None:
         for state in self.optimizer.state.values():
