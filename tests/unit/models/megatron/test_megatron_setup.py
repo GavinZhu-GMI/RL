@@ -3718,6 +3718,13 @@ class TestCreateMegatronConfigSeed:
         rng = _dist_config_passed_to_container(_megatron_config(), "rng")
         assert rng.seed == RNGConfig().seed
 
+    def test_null_seed_keeps_the_bridge_default(self):
+        # catches: `seed: null` compared with 0 (TypeError), or passed on as RNGConfig(seed=None)
+        from megatron.bridge.training.config import RNGConfig
+
+        cfg = {**_megatron_config(), "seed": None}
+        assert _dist_config_passed_to_container(cfg, "rng").seed == RNGConfig().seed
+
     def test_non_positive_seed_is_refused_at_config(self):
         # catches: seed=0 reaching initialize_megatron's bare assert after the model setup began
         with pytest.raises(ValueError, match="positive seed"):

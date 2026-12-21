@@ -2297,16 +2297,16 @@ def _create_megatron_config(
 
     # initialize_megatron reseeds every RNG from rng.seed before the model is built,
     # and asserts the seed is positive
-    if "seed" in config and config["seed"] <= 0:
-        raise ValueError(
-            f"the Megatron policy needs a positive seed, got {config['seed']}"
-        )
+    # a null seed is no seed, as in the Automodel worker's maybe_seed_from_config
+    seed = config.get("seed")
+    if seed is not None and seed <= 0:
+        raise ValueError(f"the Megatron policy needs a positive seed, got {seed}")
     return ConfigContainer(
         model=model_cfg,
         checkpoint=checkpoint_config,
         logger=LoggerConfig(logging_level=0),
         dist=dist_cfg,
-        rng=RNGConfig(seed=config["seed"]) if "seed" in config else RNGConfig(),
+        rng=RNGConfig(seed=seed) if seed is not None else RNGConfig(),
         train=TrainingConfig(
             micro_batch_size=1,  # ignored
             global_batch_size=config["train_global_batch_size"],  # ignored
