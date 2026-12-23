@@ -30,6 +30,12 @@ _SEPARATE_MODEL = {
 }
 
 
+_OTHER_LAYOUT = {
+    **_COLOCATED,
+    "mcore_generation_config": {"expert_model_parallel_size": 2},
+}
+
+
 class _Config(BaseModel):
     policy: dict
     teacher: dict | None = None
@@ -72,7 +78,13 @@ def _blockwise_fp8(enabled):
             _policy({**_COLOCATED, "colocated": {"enabled": False}}),
             "non-colocated",
         ),
-        (_policy(_SEPARATE_MODEL), "separate colocated inference model"),
+        (_policy(_OTHER_LAYOUT), "another parallel layout"),
+        (
+            _policy(
+                _SEPARATE_MODEL, tensor_model_parallel_size=2, sequence_parallel=True
+            ),
+            "TP>1",
+        ),
     ],
 )
 def test_lora_rollouts_that_would_miss_the_adapters_are_refused(policy, message):
@@ -86,12 +98,14 @@ def test_lora_rollouts_that_would_miss_the_adapters_are_refused(policy, message)
     [
         # a check on the backend alone would refuse the layout that shares the model
         (_policy(_COLOCATED), None),
+        # the inference model gets its own copy of the adapters
+        (_policy(_SEPARATE_MODEL), None),
         # fp8_param without fp8 leaves ordinary parameters
         (_policy({"backend": "vllm"}, fp8_cfg=_blockwise_fp8(False)), None),
         # a teacher inherits a generation section but generates nothing
         (_policy(_COLOCATED, lora=False), _policy(_SEPARATE_MODEL)),
     ],
-    ids=["shared-model", "fp8-off", "lora-teacher"],
+    ids=["shared-model", "separate-model", "fp8-off", "lora-teacher"],
 )
 def test_lora_rollouts_that_get_the_adapters_are_accepted(policy, teacher):
     check_policy(

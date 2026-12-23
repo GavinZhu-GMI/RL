@@ -51,6 +51,7 @@ from megatron.training.global_vars import (
 )
 from megatron.training.async_utils import maybe_finalize_async_save
 from megatron.bridge.conversion.checkpoint import load_model_config
+from megatron.training.peft.transform import apply_lora
 from megatron.training.state import TrainState
 from megatron.core.tokenizers.utils.build_tokenizer import build_tokenizer
 from megatron.training.utils.cuda_graph import set_cuda_graph_modules
@@ -2287,6 +2288,21 @@ def build_inference_model(
         else Float16Module
     )
 
+    # The same adapters as the training model, whose parameter names the reshard looks up.
+    lora = inference_provider.peft
+    pre_wrap_hook = (
+        [
+            partial(
+                apply_lora,
+                config=lora,
+                pg_collection=inference_pg_collection,
+                training=False,
+            )
+        ]
+        if lora is not None
+        else []
+    )
+
     # Only one model's weights stay resident at a time; swap weights in and out at the same address.
     with inference_model_alloc_region():
         inference_model = build_model(
@@ -2294,6 +2310,7 @@ def build_inference_model(
             megatron_cfg.ddp,
             use_torch_fsdp2=False,  # the inference model is never trained
             data_parallel_random_init=megatron_cfg.rng.data_parallel_random_init,
+            pre_wrap_hook=pre_wrap_hook,
             mixed_precision_wrapper=mixed_precision_wrapper,
             pg_collection=inference_pg_collection,
             wrap_with_ddp=False,  # never trained: no DDP, no grad buffers, no optimizer
