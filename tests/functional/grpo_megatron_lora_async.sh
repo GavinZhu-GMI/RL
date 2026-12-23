@@ -27,6 +27,7 @@ uv run coverage run -a --data-file=$PROJECT_ROOT/tests/.coverage --source=$PROJE
     grpo.num_generations_per_prompt=4 \
     data.shuffle=false \
     policy.megatron_cfg.peft.enabled=true \
+    "policy.megatron_cfg.peft.target_modules=[linear_qkv,linear_proj,linear_fc1,linear_fc2]" \
     policy.megatron_cfg.peft.dim=32 \
     policy.generation.lora_refit_mode=merged \
     policy.train_global_batch_size=32 \

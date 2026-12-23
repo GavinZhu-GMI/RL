@@ -31,7 +31,7 @@ The table below maps equivalent fields and highlights the differences.
 | Enable LoRA | `enabled` | `enabled` |
 | Modules to adapt | `target_modules` | `target_modules` |
 | Modules to skip | `exclude_modules` | `exclude_modules` |
-| Adapt all linear layers | `match_all_linear` | _(implicit: empty `target_modules` adapts all linear layers)_ |
+| Adapt all linear layers | `match_all_linear` | _(not supported: list the modules in `target_modules`)_ |
 | Rank (r) | `dim` | `dim` |
 | Scaling factor | `alpha` | `alpha` |
 | Dropout probability | `dropout` | `dropout` |
@@ -103,7 +103,7 @@ The example explicitly selects merged refitting; synchronous vLLM otherwise defa
 
 ## Megatron Configuration
 
-LoRA settings live under `policy.megatron_cfg.peft` and map to native MLM `model.peft`. This migration draft targets [MLM #9765](https://github.com/NVIDIA/Megatron-LM/pull/9765) for SFT/DPO training, adapter warm starts and resumes. These paths have not been execution-tested in this draft. Native adapter/merged-model export and rollout refits remain unavailable, so Megatron LoRA policies must omit `policy.generation`. See the [migration guide](megatron-lm-migration.md) for the remaining restrictions.
+LoRA settings live under `policy.megatron_cfg.peft` and map to native MLM `model.peft`. A policy with `policy.generation` needs `policy.generation.lora_refit_mode=merged`: the bridge merges the adapters into the weights it exports to the rollout engine. Megatron generation takes LoRA only when it is colocated and shares the training model. Converting an adapter checkpoint to Hugging Face format is not supported. See the [migration guide](megatron-lm-migration.md) for the remaining restrictions.
 
 ```yaml
 policy:
@@ -121,6 +121,7 @@ policy:
       a2a_experimental: false       # Enables the experimental All-to-All (A2A) communication strategy
       lora_dtype: null              # Follow base precision; float32 is also supported
       share_expert_adapters: true   # Share one adapter across grouped MoE experts on each EP rank
+      split_qkv_adapters: false     # Separate q, k and v adapters on the fused linear_qkv
       restore_from: null            # Warm start from a donor PEFT checkpoint (see below)
 ```
 
@@ -144,6 +145,7 @@ policy:
 - **`a2a_experimental`** (bool): Enables the experimental All-to-All (A2A) communication strategy. Defaults to `False`.
 - **`lora_dtype`** (str or null): `float32`, `float16` or `bfloat16` (also accepted with a `torch.` prefix). `null` and the existing `None` string follow base precision. Native validation requires matching base precision or `float32`; FP4 PEFT is not supported.
 - **`share_expert_adapters`** (bool): Share one adapter across all grouped MoE experts on each expert-parallel rank. Set to `false` to create one adapter per local expert. Defaults to `true` for backward compatibility.
+- **`split_qkv_adapters`** (bool): Give `linear_qkv` separate q, k and v adapters (`LoRAConfig.canonical_qkv_projections`). Defaults to `false`.
 - **`restore_from`** (str, optional): Path to a donor native Megatron-LM PEFT checkpoint with `model.peft` metadata (an `iter_XXXXXXX` directory, or a checkpoint root resolving to one) whose adapter weights initialize this run's LoRA modules. See [Warm-Starting from a LoRA Checkpoint](#warm-starting-from-a-lora-checkpoint).
 
 ## Warm-Starting from a LoRA Checkpoint
@@ -180,7 +182,7 @@ See the [SFT guide](sft.md) for the full SFT workflow.
 
 ### GRPO
 
-In this migration draft, GRPO LoRA uses Automodel; native MLM merged rollout refits remain unavailable. Enable the Automodel adapter with:
+Enable the Automodel adapter with:
 
 ```bash
 uv run examples/run_grpo.py policy.automodel_cfg.lora_cfg.enabled=true

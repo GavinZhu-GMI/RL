@@ -19,7 +19,6 @@ policy:
     moe_permute_fusion: false
     env_vars:
       CUBLASLT_WORKSPACE_SIZE: '0'
-      CUBLAS_WORKSPACE_CONFIG: :0:0
     tensor_model_parallel_size: 1
     expert_model_parallel_size: 4
     moe_router_dtype: fp32

@@ -33,6 +33,7 @@ uv run coverage run -a --data-file=$PROJECT_ROOT/tests/.coverage --source=$PROJE
     policy.automodel_cfg.enabled=false \
     policy.megatron_cfg.enabled=true \
     policy.megatron_cfg.peft.enabled=true \
+    "policy.megatron_cfg.peft.target_modules=[linear_qkv,linear_proj,linear_fc1,linear_fc2]" \
     policy.megatron_cfg.pipeline_model_parallel_size=1 \
     logger.tensorboard_enabled=true \
     logger.log_dir=$LOG_DIR \

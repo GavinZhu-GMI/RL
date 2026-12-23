@@ -14,6 +14,7 @@ policy:
     activation_checkpointing: true
     peft:
       enabled: true
+      target_modules: [linear_qkv, linear_proj, linear_fc1, linear_fc2]
       dim: 128
       alpha: 128
     scheduler:

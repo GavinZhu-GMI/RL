@@ -31,7 +31,6 @@ policy:
     env_vars:
       PYTORCH_CUDA_ALLOC_CONF: expandable_segments:False
       CUBLASLT_WORKSPACE_SIZE: '0'
-      CUBLAS_WORKSPACE_CONFIG: :0:0
       MAMBA_DETERMINISTIC: '1'
       TRITON_CACHE_AUTOTUNING: '1'
     bias_activation_fusion: false
