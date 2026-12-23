@@ -501,42 +501,42 @@ def get_megatron_checkpoint_dir() -> str:
 
 
 def get_megatron_conversion_cache_tag() -> str:
-    """Return the tag that keys HF -> Megatron conversions by the Megatron-Bridge build.
+    """Return the tag that keys HF -> Megatron conversions by the Megatron-LM build.
 
-    Megatron-Bridge can rename checkpoint keys between commits, so a conversion written
-    by one Bridge build may not load under another. The tag is ``<release>_<short
-    commit>`` when Bridge is a git checkout with its own ``.git``, and ``<release>``
+    Megatron-LM can rename checkpoint keys between commits, so a conversion written
+    by one build may not load under another. The tag is ``<release>_<short commit>``
+    when Megatron-LM is a git checkout with its own ``.git``, and ``<release>``
     alone otherwise (for example in a code snapshot or a site-packages install).
     """
-    # Read package_info.py on its own: importing megatron.bridge pulls in
-    # Megatron-core and every model bridge, which the driver environment lacks.
-    spec = importlib.util.find_spec("megatron.bridge")
+    # Read package_info.py on its own: importing megatron.core pulls in
+    # dependencies which the driver environment lacks.
+    spec = importlib.util.find_spec("megatron.core")
     if spec is None or not spec.submodule_search_locations:
-        raise ModuleNotFoundError("No module named 'megatron.bridge'")
-    bridge_dir = next(iter(spec.submodule_search_locations))
+        raise ModuleNotFoundError("No module named 'megatron.core'")
+    core_dir = next(iter(spec.submodule_search_locations))
     info_spec = importlib.util.spec_from_file_location(
-        "_megatron_bridge_package_info", os.path.join(bridge_dir, "package_info.py")
+        "_megatron_core_package_info", os.path.join(core_dir, "package_info.py")
     )
     assert info_spec is not None and info_spec.loader is not None
     package_info = importlib.util.module_from_spec(info_spec)
     info_spec.loader.exec_module(package_info)
-    # Bridge's __version__ appends the commit of whatever git repo holds its files,
+    # __version__ appends the commit of whatever git repo holds the files,
     # which is NeMo-RL's in a code snapshot, so keep only the release here.
     tag = package_info.__version__.split("+", 1)[0]
 
-    commit = _megatron_bridge_git_commit(bridge_dir)
+    commit = _megatron_lm_git_commit(core_dir)
     if commit:
         tag = f"{tag}_{commit}"
-    return "mbridge_" + re.sub(r"[^A-Za-z0-9._-]", "_", tag)
+    return "mcore_" + re.sub(r"[^A-Za-z0-9._-]", "_", tag)
 
 
-def _megatron_bridge_git_commit(bridge_dir: str) -> Optional[str]:
-    """Return Bridge's short commit, or None when Bridge has no ``.git`` of its own."""
+def _megatron_lm_git_commit(core_dir: str) -> Optional[str]:
+    """Return Megatron-LM's short commit, or None when it has no ``.git`` of its own."""
     if int(os.getenv("NO_VCS_VERSION", "0")):
         return None
-    # <repo>/src/megatron/bridge -> <repo>. Only Bridge's own .git counts: without it,
+    # <repo>/megatron/core -> <repo>. Only Megatron-LM's own .git counts: without it,
     # git walks up and returns the commit of an enclosing repo such as NeMo-RL.
-    repo = Path(bridge_dir).resolve().parents[2]
+    repo = Path(core_dir).resolve().parents[1]
     if not (repo / ".git").exists():
         return None
     try:

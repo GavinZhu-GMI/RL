@@ -116,8 +116,9 @@ def test_draft_optimizer_override_is_opt_in() -> None:
 
 @pytest.mark.parametrize("draft_schedule", [True, False])
 def test_set_learning_rate_leaves_a_draft_schedule_alone(draft_schedule: bool) -> None:
-    # catches: the policy lr written over the max_lr and min_lr of a draft
-    # group that has its own schedule; without one the draft follows the policy
+    # catches: the policy lr written over a draft group that has its own schedule (without one the
+    # draft follows the policy), and a changed max_lr or min_lr, by which MLM matches the groups of
+    # a checkpoint to the optimizer's
     from nemo_rl.models.policy.workers.megatron_policy_worker import (
         MegatronPolicyWorkerImpl,
     )
@@ -134,7 +135,6 @@ def test_set_learning_rate_leaves_a_draft_schedule_alone(draft_schedule: bool) -
             enabled=True, optimizer={"lr": 3.0e-4} if draft_schedule else None
         )
     }
-    worker.scheduler = SimpleNamespace(lr_warmup_steps=0)
     worker.optimizer = SimpleNamespace(
         param_groups=[
             group(torch.nn.Parameter(torch.ones(2, 2)), 1.0e-4),
@@ -147,7 +147,7 @@ def test_set_learning_rate_leaves_a_draft_schedule_alone(draft_schedule: bool) -
     draft_lr = 3.0e-4 if draft_schedule else 1.0e-5
     assert [
         (pg["lr"], pg["max_lr"], pg["min_lr"]) for pg in worker.optimizer.param_groups
-    ] == [(1.0e-5,) * 3, (draft_lr,) * 3]
+    ] == [(1.0e-5, 1.0e-4, 1.0e-4), (draft_lr, 3.0e-4, 3.0e-4)]
 
 
 def test_set_learning_rate_needs_an_optimizer() -> None:

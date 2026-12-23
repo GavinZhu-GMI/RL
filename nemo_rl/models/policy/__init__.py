@@ -299,14 +299,14 @@ class MegatronPeftConfig(TypedDict):
     # policy; the reference policy still anchors to the restored adapters).
     restore_from: NotRequired[str | None]
     # Grouped MoE experts: share gate_up lora_A and down lora_B across experts
-    # (Megatron-Bridge SharedOuterGroupedExpertAdapter). Absent = Megatron-Bridge's
-    # LoRA default (False).
+    # (Megatron-LM SharedOuterGroupedExpertAdapter). Absent = Megatron-LM's
+    # LoRAConfig default (False).
     experts_shared_outer_loras: NotRequired[bool]
     # With experts_shared_outer_loras: separate gate and up adapters on the fused
     # gate_up fc1, each with its own shared hidden-side factor. Absent = False.
     experts_shared_outer_separate_gate_up: NotRequired[bool]
-    # Separate q, k, v adapters on the fused linear_qkv (Megatron-Bridge LoRA
-    # split_qkv_adapters, CanonicalLoRA's split form). Absent = False.
+    # Separate q, k, v adapters on the fused linear_qkv (Megatron-LM LoRAConfig
+    # canonical_qkv_projections). Absent = False.
     split_qkv_adapters: NotRequired[bool]
 
 

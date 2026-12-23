@@ -61,10 +61,10 @@ _ZERO_KL_MEGATRON_REQUIRED: dict[str, Any] = {
     "batch_invariant_collective": "ordered",
 }
 
-# Workspace-free cuBLAS (fixed reduction order) for the te_native backend.
+# Workspace-free cuBLASLt (fixed reduction order) for the te_native backend. MLM runs every
+# ATen GEMM on cuBLASLt in this mode.
 _TE_NATIVE_ENV_VARS = {
     "CUBLASLT_WORKSPACE_SIZE": "0",
-    "CUBLAS_WORKSPACE_CONFIG": ":0:0",
 }
 
 # Hybrid Mamba models: the SSM Triton ops read both at import. Without
@@ -172,6 +172,12 @@ def validate_batch_invariant_mode(config: PolicyConfig) -> ZeroTrainGenValidatio
                     f"policy.megatron_cfg.env_vars.{key}={value!r} "
                     f"(got {env_vars.get(key)!r})."
                 )
+        if env_vars.get("CUBLAS_WORKSPACE_CONFIG") == ":0:0":
+            out.violations.append(
+                "batch_invariant_backend='te_native' runs PyTorch GEMMs on cuBLASLt, "
+                "which fail when policy.megatron_cfg.env_vars."
+                "CUBLAS_WORKSPACE_CONFIG=':0:0'; remove it."
+            )
     if megatron_cfg.get("use_fused_linear_logprobs"):
         out.violations.append(
             "batch_invariant_mode=True is incompatible with "

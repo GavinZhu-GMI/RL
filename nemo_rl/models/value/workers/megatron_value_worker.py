@@ -714,10 +714,10 @@ class MegatronValueWorkerImpl(ManualGCMixin, TQWorkerMixin, AbstractPolicyWorker
 
                     pg_collection = get_pg_collection(self.model)
                     update_successful = logical_and_across_model_parallel_group(
-                        update_successful, mp_group=pg_collection.mp
+                        update_successful, group=pg_collection.mp
                     )
                     grad_norm = reduce_max_stat_across_model_parallel_group(
-                        grad_norm, mp_group=pg_collection.mp
+                        grad_norm, group=pg_collection.mp
                     )
                 else:
                     update_successful, grad_norm, num_zeros_in_grad = (
@@ -993,7 +993,7 @@ class MegatronValueWorkerImpl(ManualGCMixin, TQWorkerMixin, AbstractPolicyWorker
             _, grad_norm, _ = self.optimizer.step()
             grad_norm = reduce_max_stat_across_model_parallel_group(
                 grad_norm,
-                mp_group=get_pg_collection(self.model).mp,
+                group=get_pg_collection(self.model).mp,
             )
             lr = self.scheduler.get_lr(self.optimizer.param_groups[0])
             wd = self.scheduler.get_wd()

@@ -2548,9 +2548,12 @@ def test_megatron_save_checkpoint_onloads_model_before_save(monkeypatch, hook_en
     worker.checkpointing_context = None
     worker.mcore_state = SimpleNamespace(
         cfg=SimpleNamespace(
-            checkpoint=SimpleNamespace(save="original_path", async_save=False)
+            checkpoint=SimpleNamespace(save="original_path", async_save=False),
+            model=SimpleNamespace(peft=None),
         ),
-        train_state=SimpleNamespace(floating_point_operations_so_far=0),
+        train_state=SimpleNamespace(
+            iteration=0, num_floating_point_operations_so_far=0
+        ),
     )
     worker.move_model = lambda model, device, move_params, move_grads: (
         events.append(f"move_model_{device}") or model
@@ -2600,10 +2603,13 @@ def test_megatron_save_checkpoint_records_scheduler_position(monkeypatch):
     worker.checkpointing_context = None
     worker.mcore_state = SimpleNamespace(
         cfg=SimpleNamespace(
-            checkpoint=SimpleNamespace(save="original_path", async_save=False)
+            checkpoint=SimpleNamespace(save="original_path", async_save=False),
+            model=SimpleNamespace(peft=None),
         ),
         train_state=SimpleNamespace(
-            floating_point_operations_so_far=0, consumed_train_samples=0
+            iteration=0,
+            num_floating_point_operations_so_far=0,
+            consumed_train_samples=0,
         ),
     )
     worker.move_model = lambda model, device, move_params, move_grads: model
@@ -2619,7 +2625,7 @@ def test_megatron_save_checkpoint_records_scheduler_position(monkeypatch):
         worker_module,
         "save_checkpoint",
         lambda **kwargs: saved_consumed_samples.append(
-            kwargs["state"].train_state.consumed_train_samples
+            worker.mcore_state.train_state.consumed_train_samples
         ),
     )
 
@@ -2954,9 +2960,7 @@ def _poll_worker(monkeypatch, *, async_save=True, queue_sizes=(1, 1)):
     )
     sizes = iter(queue_sizes)
     events = []
-    monkeypatch.setattr(
-        worker_module, "is_empty_async_queue", lambda state: next(sizes) == 0
-    )
+    monkeypatch.setattr(worker_module, "is_empty_async_queue", lambda: next(sizes) == 0)
     monkeypatch.setattr(
         worker_module,
         "maybe_finalize_async_save",

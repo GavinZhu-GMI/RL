@@ -1,9 +1,8 @@
-# Native Megatron-LM migration draft
+# Native Megatron-LM migration
 
-This draft removes the standalone Megatron Bridge distribution and pins
-Megatron-LM at `8509306a8f72509f7758f6b342b8a0ee76d4f14e`, the head of [native PEFT #9765](https://github.com/NVIDIA/Megatron-LM/pull/9765). The code targets that PR's APIs as the expected merged interface; the upstream PR is still unmerged and the pin must move to main after it lands. It is not ready for
-production use or a feature-parity claim. Only focused local CPU and static
-checks have been run; the GPU/Ray worker lifecycle remains unvalidated.
+NeMo RL takes Megatron Core, training and the Hugging Face bridge from one
+Megatron-LM submodule, `3rdparty/Megatron-LM`. The standalone Megatron Bridge
+distribution is removed.
 
 ## Ownership and lifecycle
 
@@ -14,6 +13,8 @@ checks have been run; the GPU/Ray worker lifecycle remains unvalidated.
 | Configuration | `PretrainConfigContainer.finalize()` derives and validates native runtime defaults; flat transformer overrides in RL YAML are routed into the nested transformer config |
 | Worker initialization | Register the typed config, then call `initialize_megatron(training=True)` with external GPU mapping and signal handlers disabled |
 | Optimizer and scheduler | Core parameter-group overrides (including draft and μP), Core optimizer, native sample-count scheduler |
+| Learning rate per step | `set_learning_rate` writes the groups' `lr` for the next step only; MLM matches a checkpoint's groups by `max_lr` and `min_lr`, so those stay as built |
+| Telemetry | RL sets up and shuts down nemo-lens in each worker; `initialize_megatron(setup_telemetry=False)` keeps MLM from replacing it, and MLM's span groups stay selectable |
 | Forward/backward | RL retains its actor/reference/critic roles, algorithm loop, packing, microbatch and loss normalization; native callbacks handle gradient synchronization |
 | Checkpoints | Native explicit per-load selectors and progress opt-in; reference/draft loads cannot replace policy progress or RNG; saves pass their destination per call |
 | LoRA | `cfg.model.peft = LoRAConfig(...)`, native `apply_lora` before DDP/optimizer creation, and native `checkpoint_kwargs` for adapter-only saves/resumes |
@@ -37,7 +38,7 @@ kernels. `megatron.core`, `megatron.training`, and `megatron.bridge` must resolv
 from that checkout. Remove any previously installed standalone Bridge package
 when updating an existing environment; the new lock contains no such package.
 
-Required dependency changes include Transformers 5.21.1, FlashInfer 0.7.6,
+Required dependency changes include Transformers 5.21.1, FlashInfer 0.7.7,
 FlashAttention-4 b34, Emerging Optimizers 0.5.0, and NVIDIA Resiliency Extension
 0.7.1. Other backend-specific Transformers and FlashInfer selections are kept.
 The existing tokenizer fallback was checked against the 5.21.1 source.
@@ -48,11 +49,11 @@ The existing tokenizer fallback was checked against the 5.21.1 source.
   requires builder-backed model metadata. This draft rejects legacy provider
   metadata, including policy resumes, rather than reinterpreting it. A native
   model/config migration and old scheduler-counter migration are still needed.
-  HF conversion caches now use an `mlm/` subdirectory under the configured cache
-  root so old conversions are retained and not reused accidentally. The
+  An HF conversion cache is keyed by the Megatron-LM release and commit
+  (`get_megatron_conversion_cache_tag`), so an older conversion is not reused. The
   `megatron_bridge` input-format spelling is retained for native builder-backed
   checkpoints; it does not imply legacy metadata compatibility.
-- **PEFT/LoRA:** native training, warm-start and resume paths are implemented against #9765, without PEFT execution tests. The base is loaded before adapters are attached; resumed adapters take precedence over the warm-start donor. The reference uses zero adapters or the original donor, with an independent transformer config and no policy progress/RNG restoration. Adapter-only saves include native mutable FP8/router state and any additional trainable critic/draft parameters. Existing `policy.megatron_cfg.peft` settings map to native `model.peft`; use an explicit nonempty target list. Legacy adapter metadata, automatic all-linear targeting, HF adapter/merged-model export and rollout refits remain unsupported. Setup also rejects `freeze_config` and fused linear-logprob combinations; native validation handles the remaining unsupported precision/parallelism combinations. See the [LoRA guide](lora.md).
+- **PEFT/LoRA:** native training, warm-start and resume paths use the LoRA of MLM #9765. The base is loaded before adapters are attached; resumed adapters take precedence over the warm-start donor. The reference uses zero adapters or the original donor, with an independent transformer config and no policy progress/RNG restoration. Adapter-only saves include native mutable FP8/router state and any additional trainable critic/draft parameters. Existing `policy.megatron_cfg.peft` settings map to native `model.peft`; use an explicit nonempty target list. Legacy adapter metadata, automatic all-linear targeting and HF adapter/merged-model export remain unsupported. Rollout refits send merged weights. Setup also rejects `freeze_config` and fused linear-logprob combinations; native validation handles the remaining unsupported precision/parallelism combinations. See the [LoRA guide](lora.md).
 - **ModelOpt/QARL:** the quantized worker fails before calibration or cache
   publication, and the quantized export entry point fails explicitly. The
   pinned native bridge converter does not persist/restore ModelOpt reconstruction

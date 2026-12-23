@@ -58,7 +58,6 @@ def _policy_config() -> dict[str, Any]:
             "moe_permute_fusion": False,
             "env_vars": {
                 "CUBLASLT_WORKSPACE_SIZE": "0",
-                "CUBLAS_WORKSPACE_CONFIG": ":0:0",
             },
             "tensor_model_parallel_size": 1,
             "pipeline_model_parallel_size": 1,
@@ -859,9 +858,9 @@ def test_validate_kl_checks_batch_invariant_mode_without_the_preset():
         ),
         (
             lambda c: c["megatron_cfg"]["env_vars"].update(
-                CUBLAS_WORKSPACE_CONFIG=":4096:8"
+                CUBLAS_WORKSPACE_CONFIG=":0:0"
             ),
-            "env_vars.CUBLAS_WORKSPACE_CONFIG",
+            "CUBLAS_WORKSPACE_CONFIG=':0:0'; remove it",
         ),
     ],
     ids=[
