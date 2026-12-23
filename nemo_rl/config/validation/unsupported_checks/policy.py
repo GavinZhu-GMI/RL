@@ -248,6 +248,7 @@ def _check_megatron(policy: PolicyConfig, *, path: str, entrypoint: EntryPoint) 
         if generation["backend"] == "megatron":
             # Lazy: the package __init__ imports the generation workers.
             from nemo_rl.models.generation.megatron.config import (
+                INFERENCE_LAYOUT_KEYS,
                 dedicated_inference_megatron_cfg,
             )
 
@@ -258,12 +259,21 @@ def _check_megatron(policy: PolicyConfig, *, path: str, entrypoint: EntryPoint) 
                     suggestion="set policy.generation.colocated.enabled=true or use another generation backend.",
                 )
 
-            # the reshard into the second model does not merge adapters
-            if dedicated_inference_megatron_cfg(policy) is not None:
-                raise_unsupported_feature(
-                    feature="Megatron LoRA + a separate colocated inference model",
-                    suggestion="give policy.generation.mcore_generation_config the parallel sizes and transformer_impl of policy.megatron_cfg.",
-                )
+            inference = dedicated_inference_megatron_cfg(policy)
+            if inference is not None:
+                # the reshard does not redistribute adapters
+                if any(inference[k] != megatron[k] for k in INFERENCE_LAYOUT_KEYS):
+                    raise_unsupported_feature(
+                        feature="Megatron LoRA + an inference model of another parallel layout",
+                        suggestion="give policy.generation.mcore_generation_config the parallel sizes of policy.megatron_cfg.",
+                    )
+
+                # the fused reduce-scatter, norm and all-gather bypasses the adapter
+                if inference["tensor_model_parallel_size"] > 1:
+                    raise_unsupported_feature(
+                        feature="Megatron LoRA + a separate colocated inference model with TP>1",
+                        suggestion="set policy.megatron_cfg.tensor_model_parallel_size=1 or use its transformer_impl for generation.",
+                    )
         else:
             # the bulk path sends FFN base weights; attention-only LoRA is refused too
             if generation.get("refit_transport") == "nccl_reshard":

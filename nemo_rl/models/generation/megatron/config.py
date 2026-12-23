@@ -325,6 +325,15 @@ def merged_inference_megatron_cfg(
     return merged
 
 
+INFERENCE_LAYOUT_KEYS = (
+    "tensor_model_parallel_size",
+    "pipeline_model_parallel_size",
+    "expert_model_parallel_size",
+    "expert_tensor_parallel_size",
+    "context_parallel_size",
+)
+
+
 def dedicated_inference_megatron_cfg(
     policy_config: PolicyConfig,
 ) -> Optional[dict[str, Any]]:
@@ -341,14 +350,9 @@ def dedicated_inference_megatron_cfg(
     inference_mcfg = merged_inference_megatron_cfg(policy_config)
 
     train_mcfg = cast(dict[str, Any], policy_config["megatron_cfg"])
-    layout_keys = (
-        "tensor_model_parallel_size",
-        "pipeline_model_parallel_size",
-        "expert_model_parallel_size",
-        "expert_tensor_parallel_size",
-        "context_parallel_size",
+    layout_differs = any(
+        inference_mcfg[k] != train_mcfg[k] for k in INFERENCE_LAYOUT_KEYS
     )
-    layout_differs = any(inference_mcfg[k] != train_mcfg[k] for k in layout_keys)
     impl_differs = inference_mcfg.get("transformer_impl") != train_mcfg.get(
         "transformer_impl"
     )
