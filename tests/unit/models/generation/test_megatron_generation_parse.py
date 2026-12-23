@@ -28,8 +28,9 @@ socket/plumbing contracts, pinned here without a GPU.
 """
 
 import socket
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 import torch
@@ -507,3 +508,132 @@ def test_http_server_defaults_follow_generation_sampling(
     started = _start_stubbed_http_server(monkeypatch, sampling_cfg=sampling)
 
     assert {key: started[key] for key in expected} == expected
+
+
+def _lora_slot_worker(lora_slots):
+    worker = object.__new__(MegatronGenerationMixin)
+    worker.lora_slots = lora_slots
+    worker.tokenizer = SimpleNamespace(pad_token_id=PAD)
+    worker.megatron_tokenizer = SimpleNamespace(eod=9)
+    worker.cfg = {
+        "generation": {
+            "top_k": None,
+            "top_p": 1.0,
+            "temperature": 1.0,
+            "max_new_tokens": 4,
+            "stop_strings": None,
+        }
+    }
+    return worker
+
+
+@pytest.mark.mcore
+def test_each_request_carries_the_lora_slot_of_its_sample():
+    """A dropped or shifted slot samples from another LoRA, and nothing else shows it."""
+    batch = {
+        "input_ids": torch.tensor([[1, 2], [3, PAD], [4, 5]]),
+        "input_lengths": torch.tensor([2, 1, 2]),
+    }
+    slots = torch.tensor([1, -1, 0])
+    served = _lora_slot_worker(SimpleNamespace())
+    _, _, sampling = served._prepare_data_for_generation(
+        BatchedDataDict({**batch, "lora_slot": slots})
+    )
+    assert [s.lora_slot for s in sampling] == [1, -1, 0]
+    with pytest.raises(ValueError, match="lora_slot"):
+        served._prepare_data_for_generation(BatchedDataDict(batch))
+
+    plain = _lora_slot_worker(None)
+    _, _, sampling = plain._prepare_data_for_generation(BatchedDataDict(batch))
+    assert [s.lora_slot for s in sampling] == [None] * 3
+    with pytest.raises(ValueError, match="lora_slot"):
+        plain._prepare_data_for_generation(
+            BatchedDataDict({**batch, "lora_slot": slots})
+        )
+
+
+class _FilledSlotError(Exception):
+    """Ends prepare_for_generation once the slot is filled."""
+
+
+def _filling_worker(lora_slots=True, asleep=True):
+    from nemo_rl.models.policy.workers.megatron_policy_worker import (
+        MegatronPolicyWorkerImpl,
+    )
+
+    calls = MagicMock()
+    worker = object.__new__(MegatronPolicyWorkerImpl)
+    worker.rank = 0
+    worker.cfg = {"generation": {"mcore_generation_config": {}}}
+    worker.megatron_cfg = SimpleNamespace(model=SimpleNamespace(peft="lora"))
+    worker.mcore_state = "state"
+    worker.is_generation_colocated = True
+    worker.inference_model = "inference model"
+    worker.lora_slots = calls.slots if lora_slots else None
+    worker._colocated_reshard_plan = None
+    worker._inference_engine_initialized = True
+    worker._inference_engine_asleep = asleep
+    worker._reshard_into_inference_model = calls.reshard
+    worker._onload_inference_model = calls.onload
+    worker._offload_inference_model = calls.offload
+    worker._inference_model_and_media_parts = MagicMock(side_effect=_FilledSlotError)
+    return worker, calls
+
+
+@pytest.mark.mcore
+def test_the_policy_lora_enters_its_slot_after_the_reshard():
+    """Stored before the reshard, the slot would hold the LoRA of the previous step."""
+    worker, calls = _filling_worker()
+    with pytest.raises(_FilledSlotError):
+        worker.prepare_for_generation(lora_slot=3)
+    assert calls.mock_calls == [call.reshard(), call.slots.store(3)]
+
+
+@pytest.mark.mcore
+@pytest.mark.parametrize(
+    "worker_kwargs, lora_slot, error",
+    [
+        ({}, None, ValueError),
+        ({"lora_slots": False}, 0, ValueError),
+        ({"asleep": False}, 0, RuntimeError),
+    ],
+    ids=["no-slot-named", "no-slots", "serving"],
+)
+def test_a_policy_lora_without_a_place_is_refused(worker_kwargs, lora_slot, error):
+    """Unrefused, the new weights would reach no request, and nothing would say so."""
+    worker, calls = _filling_worker(**worker_kwargs)
+    with pytest.raises(error, match="slot"):
+        worker.prepare_for_generation(lora_slot=lora_slot)
+    assert calls.mock_calls == []
+
+
+@pytest.mark.mcore
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_saved_lora_enters_its_slot_and_the_model_leaves_the_gpu(monkeypatch, fails):
+    """After a failed load the resident copy would take the memory of the next train step."""
+    from nemo_rl.models.policy.workers import megatron_policy_worker
+
+    worker, calls = _filling_worker()
+    calls.load.side_effect = OSError("missing shard") if fails else None
+    monkeypatch.setattr(megatron_policy_worker, "load_adapters", calls.load)
+    monkeypatch.setattr(
+        megatron_policy_worker, "validate_adapter_checkpoint", calls.validate
+    )
+    with pytest.raises(OSError) if fails else nullcontext():
+        worker.load_lora_slot("saved", lora_slot=1)
+    assert calls.mock_calls == [
+        call.validate("saved", "lora"),
+        call.onload(),
+        call.load(["inference model"], state="state", path="saved"),
+        *([] if fails else [call.slots.store(1)]),
+        call.offload(),
+    ]
+
+
+@pytest.mark.mcore
+def test_a_saved_lora_is_not_loaded_under_a_serving_engine():
+    """The load would rewrite weights that running requests read."""
+    worker, calls = _filling_worker(asleep=False)
+    with pytest.raises(RuntimeError, match="serving"):
+        worker.load_lora_slot("saved", lora_slot=1)
+    assert calls.mock_calls == []

@@ -671,6 +671,14 @@ class MegatronGeneration(GenerationInterface):
             ]
         return True
 
+    def load_lora_slot(self, weights_path: str, lora_slot: int) -> None:
+        """Fill a LoRA slot of every worker from a policy checkpoint, while the engine sleeps."""
+        ray.get(
+            self._policy.worker_group.run_all_workers_single_data(
+                "load_lora_slot", weights_path=weights_path, lora_slot=lora_slot
+            )
+        )
+
     def finish_generation(self, *, release_gpu: bool = True, **kwargs: Any) -> bool:
         """Clean up after generation.
 

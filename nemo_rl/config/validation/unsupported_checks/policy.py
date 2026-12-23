@@ -243,6 +243,18 @@ def _check_megatron(policy: PolicyConfig, *, path: str, entrypoint: EntryPoint) 
     lora_enabled = bool(lora and lora["enabled"])
     fp8 = megatron.get("fp8_cfg")
 
+    # lora slots: no training loop names the slot of a refit or of a sample
+    if (
+        path == "policy"
+        and generation is not None
+        and generation["backend"] == "megatron"
+        and "num_lora_slots" in generation["mcore_generation_config"]
+    ):
+        raise_unsupported_feature(
+            feature="num_lora_slots in a training run",
+            suggestion="unset it; a caller of Policy that names the slots itself can use it.",
+        )
+
     # lora: these paths would give the rollout engine weights without the adapters
     if path == "policy" and lora_enabled and generation is not None:
         if generation["backend"] == "megatron":

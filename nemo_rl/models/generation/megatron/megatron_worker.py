@@ -330,6 +330,8 @@ class MegatronGenerationMixin:
     # (see MegatronPolicyWorkerImpl._build_colocated_inference_model).
     processor: Optional[Any] = None
     inference_model = None
+    # The LoRAs that `inference_model` serves at once, with `num_lora_slots`.
+    lora_slots = None
     _colocated_reshard_plan = None
     _image_preprocessing_config: Optional[Any] = None
 
@@ -740,6 +742,7 @@ class MegatronGenerationMixin:
             "image_preprocessing_config": image_preprocessing_config,
             "video_preprocessing_config": video_preprocessing_config,
             "multimodal_prompt_config": multimodal_prompt_config,
+            "lora_slots": self.lora_slots,
         }
         _apply_optional_inference_config_kwargs(
             inference_config_kwargs, mcore_generation_config
@@ -1296,8 +1299,12 @@ class MegatronGenerationMixin:
 
         log_gpu_memory("finish_generation END")
 
-    def prepare_for_generation(self, tags=None, **kwargs) -> None:
+    def prepare_for_generation(
+        self, tags=None, lora_slot: Optional[int] = None, **kwargs
+    ) -> None:
         """Enter inference mode and start (or wake) the inference engine.
+
+        With ``num_lora_slots``, ``lora_slot`` is required: the slot that takes the policy's LoRA.
 
         Idempotent wake: a plain call (no tags) on an already-serving engine returns immediately.
         Refit-protocol calls (tags) are never skipped.
@@ -1311,6 +1318,10 @@ class MegatronGenerationMixin:
             and self._inference_engine_initialized
             and not self._inference_engine_asleep
         ):
+            if lora_slot is not None:
+                raise RuntimeError(
+                    f"cannot fill LoRA slot {lora_slot}: the engine is serving"
+                )
             print(
                 f"[Rank {self.rank}] prepare_for_generation: engine already "
                 "serving, skipping",
@@ -1323,6 +1334,10 @@ class MegatronGenerationMixin:
         # Colocated reshard: build the dedicated inference-layout model on the first cycle.
         if self._colocated_reshard_plan is not None:
             self._build_colocated_inference_model(self.cfg)
+        if (lora_slot is None) != (self.lora_slots is None):
+            raise ValueError(
+                f"lora_slot={lora_slot}: it is required with num_lora_slots, and only then"
+            )
 
         if self.is_generation_colocated and self.inference_model is None:
             self.model = self.move_model(
@@ -1340,6 +1355,9 @@ class MegatronGenerationMixin:
         # Colocated reshard (hosts without a dedicated inference model skip it).
         if self.inference_model is not None:
             self._reshard_into_inference_model()
+
+        if self.lora_slots is not None:
+            self.lora_slots.store(lora_slot)
 
         inference_model, media_model = self._inference_model_and_media_parts()
         # `flash_decode` selects Megatron Inference's deprecated static-batching decode path,
@@ -1498,6 +1516,7 @@ class MegatronGenerationMixin:
         stop_words: Optional[list[str]],
         *,
         return_prompt_tokens: bool = False,
+        lora_slot: Optional[int] = None,
     ) -> SamplingParams:
         """Build mcore SamplingParams for a single request."""
         top_k_cfg = self.cfg["generation"]["top_k"]
@@ -1523,6 +1542,7 @@ class MegatronGenerationMixin:
             stop_words=stop_words,
             return_prompt_tokens=return_prompt_tokens,
             detokenize_stop_sequence=True,
+            lora_slot=lora_slot,
         )
 
     def _merge_stop_strings(
@@ -1571,6 +1591,10 @@ class MegatronGenerationMixin:
                 )
 
         batch_stop_strings = data.get("stop_strings", [])
+        if ("lora_slot" in data) != (self.lora_slots is not None):
+            raise ValueError(
+                "the batch needs lora_slot with num_lora_slots, and only then"
+            )
         prompts: list[list[int]] = []
         multi_modal_data_list: list[Optional[Any]] = []
         sampling_params = []
@@ -1589,6 +1613,9 @@ class MegatronGenerationMixin:
                     greedy,
                     stop_words,
                     return_prompt_tokens=multi_modal_data is not None,
+                    lora_slot=None
+                    if self.lora_slots is None
+                    else int(data["lora_slot"][i]),
                 )
             )
 

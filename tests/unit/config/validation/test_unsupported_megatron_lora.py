@@ -28,8 +28,13 @@ _SEPARATE_MODEL = {
     **_COLOCATED,
     "mcore_generation_config": {"transformer_impl": "inference_optimized"},
 }
-
-
+_SLOTS = {
+    **_COLOCATED,
+    "mcore_generation_config": {
+        "transformer_impl": "inference_optimized",
+        "num_lora_slots": 2,
+    },
+}
 _OTHER_LAYOUT = {
     **_COLOCATED,
     "mcore_generation_config": {"expert_model_parallel_size": 2},
@@ -79,6 +84,7 @@ def _blockwise_fp8(enabled):
             "non-colocated",
         ),
         (_policy(_OTHER_LAYOUT), "another parallel layout"),
+        (_policy(_SLOTS), "num_lora_slots"),
         (
             _policy(
                 _SEPARATE_MODEL, tensor_model_parallel_size=2, sequence_parallel=True
