@@ -142,6 +142,12 @@ class MCoreGenerationSpecificArgs(TypedDict):
     enable_chunked_prefill: bool
     enable_prefix_caching: bool
 
+    # LoRAs the separate colocated inference model holds at once; each sample names its own in
+    # the batch's `lora_slot` (-1 samples from the base model). `prepare_for_generation(lora_slot=k)`
+    # copies the policy's LoRA into slot k and keeps the others, and `load_lora_slot` fills one
+    # from a checkpoint. Unset: the policy's LoRA only.
+    num_lora_slots: NotRequired[int]
+
     # Dynamic-batching scheduler mode. Options:
     # - 'legacy': resolve the previous forward pass before preparing the next one.
     # - 'async': overlap the scheduling phases by preparing the next forward pass

@@ -49,6 +49,7 @@ from megatron.core.distributed.fsdp.mcore_fsdp_adapter import (
     FullyShardedDataParallelV1,
     FullyShardedDataParallelV2,
 )
+from megatron.core.inference.lora_slots import LoRASlots
 from megatron.core.optimizer import ChainedOptimizer
 from megatron.core.rerun_state_machine import get_rerun_state_machine
 from megatron.core.tensor_parallel.random import get_cuda_rng_tracker
@@ -126,6 +127,8 @@ from nemo_rl.models.megatron.draft.step_state import (
 )
 from nemo_rl.models.megatron.hybridep import uses_hybridep_flex_dispatcher
 from nemo_rl.models.megatron.manual_gc import ManualGCMixin
+from nemo_rl.models.megatron.memory_saver import inference_model_alloc_region
+from nemo_rl.models.megatron.peft import load_adapters, validate_adapter_checkpoint
 from nemo_rl.models.megatron.pipeline_parallel import (
     broadcast_loss_metrics_from_last_stage,
     broadcast_obj_from_pp_rank,
@@ -4910,8 +4913,41 @@ class MegatronPolicyWorkerImpl(
         self.inference_model = build_inference_model(
             inference_config, self.megatron_cfg, plan.initial_model_provider
         )
+        generation = config["generation"]["mcore_generation_config"]
+        if "num_lora_slots" in generation:
+            # In the region of the weights: offloaded with them, at a fixed address for CUDA graphs.
+            with inference_model_alloc_region():
+                self.lora_slots = LoRASlots(
+                    self.inference_model,
+                    generation["num_lora_slots"],
+                    max_tokens=generation["max_tokens"],
+                )
         # The plan is consumed (provider mutated to the inference layout); release it.
         self._colocated_reshard_plan = None
+
+    def load_lora_slot(self, weights_path: str, lora_slot: int) -> None:
+        """Fill a LoRA slot from a policy checkpoint; the policy's own weights stay.
+
+        Call it while the engine is not serving: before `prepare_for_generation`.
+        """
+        if self._inference_engine_initialized and not self._inference_engine_asleep:
+            raise RuntimeError(
+                f"cannot fill LoRA slot {lora_slot}: the engine is serving"
+            )
+        if self._colocated_reshard_plan is not None:
+            self._build_colocated_inference_model(self.cfg)
+        if self.lora_slots is None:
+            raise ValueError("load_lora_slot needs num_lora_slots")
+        validate_adapter_checkpoint(weights_path, self.megatron_cfg.model.peft)
+        self._onload_inference_model()
+        try:
+            # The next refit writes the policy's LoRA over these parameters; the slot keeps its copy.
+            load_adapters(
+                [self.inference_model], state=self.mcore_state, path=weights_path
+            )
+            self.lora_slots.store(lora_slot)
+        finally:
+            self._offload_inference_model()
 
     @accepts_trace_context
     @torch.no_grad()

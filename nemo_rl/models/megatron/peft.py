@@ -112,6 +112,32 @@ def validate_adapter_checkpoint(path: str, expected: LoRAConfig) -> None:
             )
 
 
+def load_adapters(
+    model: list[MegatronModule], *, state: MegatronWorkerState, path: str
+) -> None:
+    """Fill the model's adapters from a checkpoint of this LoRA config; the base stays."""
+    donor_cfg = replace(
+        state.cfg,
+        checkpoint=replace(
+            state.cfg.checkpoint,
+            load=path,
+            ckpt_step=None,
+            pretrained_checkpoint=None,
+            finetune=False,
+            load_optim=False,
+            load_rng=False,
+        ),
+    )
+    load_worker_checkpoint(
+        replace(state, cfg=donor_cfg),
+        model,
+        None,
+        None,
+        checkpointing_context={},
+        restore_training_state=False,
+    )
+
+
 def prepare_lora_worker_model(
     model: list[MegatronModule],
     *,
@@ -136,24 +162,5 @@ def prepare_lora_worker_model(
     )
     apply_lora(model, cfg.model.peft, pg_collection=get_pg_collection(model))
     if restore_from is not None:
-        donor_cfg = replace(
-            cfg,
-            checkpoint=replace(
-                cfg.checkpoint,
-                load=restore_from,
-                ckpt_step=None,
-                pretrained_checkpoint=None,
-                finetune=False,
-                load_optim=False,
-                load_rng=False,
-            ),
-        )
-        load_worker_checkpoint(
-            replace(state, cfg=donor_cfg),
-            model,
-            None,
-            None,
-            checkpointing_context={},
-            restore_training_state=False,
-        )
+        load_adapters(model, state=state, path=restore_from)
     return model
