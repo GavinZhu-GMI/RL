@@ -35,6 +35,7 @@ from megatron.training.config import (
     PretrainConfigContainer,
     DistributedInitConfig,
     LoggerConfig,
+    RerunStateMachineConfig,
     RNGConfig,
     SchedulerConfig,
     TokenizerConfig,
@@ -671,9 +672,7 @@ def validate_model_paths(config: PolicyConfig) -> tuple[str, str, bool]:
         overrides_hash = _get_hf_config_overrides_hash(hf_config_overrides)
         hf_model_subdir = f"{hf_model_subdir}__hfovr_{overrides_hash}"
     hf_model_subdir = f"{hf_model_subdir}__{get_megatron_conversion_cache_tag()}"
-    pretrained_path = os.path.join(
-        get_megatron_checkpoint_dir(), "mlm", hf_model_subdir
-    )
+    pretrained_path = os.path.join(get_megatron_checkpoint_dir(), hf_model_subdir)
     pt_checkpoint_exists = megatron_conversion_is_complete(pretrained_path)
     return hf_model_name, pretrained_path, pt_checkpoint_exists
 
@@ -2001,12 +2000,20 @@ def _create_megatron_config(
     seed = config.get("seed")
     if seed is not None and seed <= 0:
         raise ValueError(f"the Megatron policy needs a positive seed, got {seed}")
+    # MLM builds the RNG tracker from this config and overwrites the model's
+    # use_te_rng_tracker with it.
+    rng_cfg = RNGConfig(te_rng_tracker=model_cfg.use_te_rng_tracker)
+    if seed is not None:
+        rng_cfg.seed = seed
     return PretrainConfigContainer(
         model=model_cfg,
         checkpoint=checkpoint_config,
         logger=LoggerConfig(logging_level=0),
         dist=dist_cfg,
-        rng=RNGConfig(seed=seed) if seed is not None else RNGConfig(),
+        rng=rng_cfg,
+        # MLM validates results by default, which needs every data iterator wrapped in
+        # RerunDataIterator; the workers pass plain iterators and never rerun a step.
+        rerun_state_machine=RerunStateMachineConfig(rerun_mode="disabled"),
         train=TrainingConfig(
             micro_batch_size=1,  # ignored
             global_batch_size=config["train_global_batch_size"],
@@ -2318,6 +2325,8 @@ def setup_model_and_optimizer(
     initialize_megatron(
         training=True,
         build_tokenizer=False,
+        # init_telemetry_worker owns the worker's telemetry.
+        setup_telemetry=False,
         skip_dependency_compilation=True,
         get_embedding_ranks=get_embedding_ranks,
         get_position_embedding_ranks=get_position_embedding_ranks,
@@ -2696,22 +2705,6 @@ def handle_model_import(
     if parallel_state.model_parallel_is_initialized():
         print("Reinitializing model parallel after loading model state.")
         parallel_state.destroy_model_parallel()
-
-
-def _moe_lora_layout_kwargs(peft_cfg: dict) -> dict:
-    """The optional adapter layout keys present in peft_cfg (MoE experts, split qkv).
-
-    Absent keys are left out, so LoRA keeps its own defaults for them.
-    """
-    return {
-        k: peft_cfg[k]
-        for k in (
-            "experts_shared_outer_loras",
-            "experts_shared_outer_separate_gate_up",
-            "split_qkv_adapters",
-        )
-        if k in peft_cfg
-    }
 
 
 def setup_reference_model_state(

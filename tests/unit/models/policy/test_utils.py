@@ -149,62 +149,64 @@ def _git_repo_with_commit(path):
     return _git("rev-parse", "HEAD", cwd=path)[:7]
 
 
-def _fake_bridge(monkeypatch, repo, version="0.9.0+outer12"):
-    """Lay out <repo>/src/megatron/bridge and point find_spec at it.
+def _fake_megatron_core(monkeypatch, repo, version="0.22.0+outer12"):
+    """Lay out <repo>/megatron/core and point find_spec at it.
 
     Importing the package fails, so the tag must read package_info.py on its own.
-    The version carries a commit suffix, as Bridge's own package_info adds one from
+    The version carries a commit suffix, as Megatron-LM's own package_info adds one from
     whatever repo encloses it.
     """
-    bridge_dir = repo / "src" / "megatron" / "bridge"
-    bridge_dir.mkdir(parents=True)
-    (bridge_dir / "__init__.py").write_text("raise ImportError('must not import')\n")
-    (bridge_dir / "package_info.py").write_text(f"__version__ = {version!r}\n")
-    monkeypatch.delitem(sys.modules, "megatron.bridge", raising=False)
+    core_dir = repo / "megatron" / "core"
+    core_dir.mkdir(parents=True)
+    (core_dir / "__init__.py").write_text("raise ImportError('must not import')\n")
+    (core_dir / "package_info.py").write_text(f"__version__ = {version!r}\n")
+    monkeypatch.delitem(sys.modules, "megatron.core", raising=False)
     monkeypatch.delenv("NO_VCS_VERSION", raising=False)
     monkeypatch.setattr(
         "importlib.util.find_spec",
-        lambda name: types.SimpleNamespace(submodule_search_locations=[str(bridge_dir)])
-        if name == "megatron.bridge"
-        else None,
+        lambda name: (
+            types.SimpleNamespace(submodule_search_locations=[str(core_dir)])
+            if name == "megatron.core"
+            else None
+        ),
     )
 
 
-def test_megatron_conversion_cache_tag_uses_bridge_commit_in_bridge_checkout(
+def test_megatron_conversion_cache_tag_uses_commit_in_megatron_lm_checkout(
     monkeypatch, tmp_path
 ):
-    """A Bridge checkout with its own .git is keyed by Bridge's commit."""
-    repo = tmp_path / "Megatron-Bridge"
+    """A Megatron-LM checkout with its own .git is keyed by its commit."""
+    repo = tmp_path / "Megatron-LM"
     sha = _git_repo_with_commit(repo)
-    _fake_bridge(monkeypatch, repo)
+    _fake_megatron_core(monkeypatch, repo)
 
-    assert get_megatron_conversion_cache_tag() == f"mbridge_0.9.0_{sha}"
+    assert get_megatron_conversion_cache_tag() == f"mcore_0.22.0_{sha}"
 
 
 def test_megatron_conversion_cache_tag_ignores_enclosing_repo_commit(
     monkeypatch, tmp_path
 ):
-    """Without Bridge's own .git (a code snapshot), the tag is the release alone."""
+    """Without Megatron-LM's own .git (a code snapshot), the tag is the release alone."""
     outer = tmp_path / "nemo-rl"
     _git_repo_with_commit(outer)
-    _fake_bridge(monkeypatch, outer / "code_snapshots" / "exp" / "Megatron-Bridge")
+    _fake_megatron_core(monkeypatch, outer / "code_snapshots" / "exp" / "Megatron-LM")
 
-    assert get_megatron_conversion_cache_tag() == "mbridge_0.9.0"
+    assert get_megatron_conversion_cache_tag() == "mcore_0.22.0"
 
 
 def test_megatron_conversion_cache_tag_honors_no_vcs_version(monkeypatch, tmp_path):
-    repo = tmp_path / "Megatron-Bridge"
+    repo = tmp_path / "Megatron-LM"
     _git_repo_with_commit(repo)
-    _fake_bridge(monkeypatch, repo)
+    _fake_megatron_core(monkeypatch, repo)
     monkeypatch.setenv("NO_VCS_VERSION", "1")
 
-    assert get_megatron_conversion_cache_tag() == "mbridge_0.9.0"
+    assert get_megatron_conversion_cache_tag() == "mcore_0.22.0"
 
 
 def test_megatron_conversion_cache_tag_keeps_pre_release(monkeypatch, tmp_path):
-    _fake_bridge(monkeypatch, tmp_path / "Megatron-Bridge", version="0.9.0rc1")
+    _fake_megatron_core(monkeypatch, tmp_path / "Megatron-LM", version="0.22.0rc1")
 
-    assert get_megatron_conversion_cache_tag() == "mbridge_0.9.0rc1"
+    assert get_megatron_conversion_cache_tag() == "mcore_0.22.0rc1"
 
 
 class _FakeIpcSocket:

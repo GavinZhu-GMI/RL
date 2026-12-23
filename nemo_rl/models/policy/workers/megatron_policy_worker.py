@@ -1631,25 +1631,25 @@ class MegatronPolicyWorkerImpl(
                 # when freezing sub-models we may have a mixture of successful and unsucessful ranks,
                 # so we must gather across mp ranks
                 update_successful = logical_and_across_model_parallel_group(
-                    update_successful, mp_group=pg_collection.mp
+                    update_successful, group=pg_collection.mp
                 )
                 # grad_norm and num_zeros_in_grad will be None on ranks without trainable params,
                 # so we must gather across mp ranks
                 grad_norm: float = reduce_max_stat_across_model_parallel_group(
-                    grad_norm, mp_group=pg_collection.mp
+                    grad_norm, group=pg_collection.mp
                 )
                 num_zeros_in_grad: float = reduce_max_stat_across_model_parallel_group(
-                    num_zeros_in_grad, mp_group=pg_collection.mp
+                    num_zeros_in_grad, group=pg_collection.mp
                 )
                 # Max-reduce across the model-parallel group so every rank (including
                 # non-last-PP-stage ranks, where it is None) has the MTP grad norm.
                 mtp_grad_norm = reduce_max_stat_across_model_parallel_group(
-                    mtp_grad_norm, mp_group=pg_collection.mp
+                    mtp_grad_norm, group=pg_collection.mp
                 )
                 # Same for the draft grad norm: the draft model lives on a single
                 # PP stage, so other ranks see None until reduced.
                 draft_grad_norm = reduce_max_stat_across_model_parallel_group(
-                    draft_grad_norm, mp_group=pg_collection.mp
+                    draft_grad_norm, group=pg_collection.mp
                 )
                 if not eval_mode:
                     self._restore_first_train_step_param_sync(update_successful)
@@ -1674,7 +1674,7 @@ class MegatronPolicyWorkerImpl(
                             else:
                                 loss_metrics[k] = x[k] / num_global_batches
                         gb_loss_metrics.append(loss_metrics)
-                        curr_lr = self.scheduler.get_lr(self.optimizer.param_groups[0])
+                        curr_lr = float(self.optimizer.param_groups[0]["lr"])
                         curr_wd = self.scheduler.get_wd()
                         loss_metrics[LEARNING_RATE_KEY] = curr_lr
                         loss_metrics["wd"] = curr_wd
@@ -2474,23 +2474,23 @@ class MegatronPolicyWorkerImpl(
 
         pg_collection = get_pg_collection(self.model)
         update_successful = logical_and_across_model_parallel_group(
-            update_successful, mp_group=pg_collection.mp
+            update_successful, group=pg_collection.mp
         )
         grad_norm = reduce_max_stat_across_model_parallel_group(
-            grad_norm, mp_group=pg_collection.mp
+            grad_norm, group=pg_collection.mp
         )
         num_zeros_in_grad = reduce_max_stat_across_model_parallel_group(
-            num_zeros_in_grad, mp_group=pg_collection.mp
+            num_zeros_in_grad, group=pg_collection.mp
         )
         draft_grad_norm = reduce_max_stat_across_model_parallel_group(
-            draft_grad_norm, mp_group=pg_collection.mp
+            draft_grad_norm, group=pg_collection.mp
         )
         if state["mtp_enabled"]:
             # MTP parameters live on the last PP stage. Make their independently
             # clipped grad norm visible to every model-parallel rank before the
             # driver selects a replica leader's result.
             mtp_grad_norm = reduce_max_stat_across_model_parallel_group(
-                mtp_grad_norm, mp_group=pg_collection.mp
+                mtp_grad_norm, group=pg_collection.mp
             )
 
         # Mirrors train(): without re-enabling the pre-hook __init__ removed, the
@@ -2532,7 +2532,9 @@ class MegatronPolicyWorkerImpl(
 
         # Capture lr/wd BEFORE scheduler.step so the per-mb metrics carry
         # the value of THIS step, not the next one. (terrykong, #2683:832).
-        curr_lr = self.scheduler.get_lr(self.optimizer.param_groups[0])
+        # The group's lr is the applied one; the scheduler does not know a
+        # value from set_learning_rate.
+        curr_lr = float(self.optimizer.param_groups[0]["lr"])
         curr_wd = self.scheduler.get_wd()
 
         # Scheduler increment matches sync path's ``increment=gbs``.
@@ -5226,25 +5228,19 @@ class MegatronPolicyWorkerImpl(
                         )
 
     def set_learning_rate(self, learning_rate: float) -> None:
-        """Set the learning rate the policy's param groups train at from now on.
+        """Set the learning rate of the policy's param groups for the next train step only.
+
+        The scheduler rewrites each group's lr at the end of train() and
+        finish_train_step, so a caller that drives the learning rate sets it
+        before every step. The groups' max_lr and min_lr stay as built: MLM
+        matches the groups of a checkpoint to the optimizer's by them.
 
         A draft model with its own optimizer config keeps its schedule: its
         parameters sit in groups of their own.
-
-        The scheduler rewrites each group's lr from its max_lr and min_lr after
-        every optimizer step (train() and finish_train_step); pinning both to
-        the request makes every decay style return it, so the logged lr is the
-        applied one. Warmup ignores both (OptimizerParamScheduler.get_lr
-        interpolates from init_lr).
         """
         if self.optimizer is None:
             raise RuntimeError(
                 "set_learning_rate needs a worker built with an optimizer"
-            )
-        if self.scheduler.lr_warmup_steps > 0:
-            raise ValueError(
-                "set_learning_rate needs a scheduler without warmup, got "
-                f"lr_warmup_steps={self.scheduler.lr_warmup_steps}"
             )
         draft_has_schedule = (
             build_draft_optimizer_override_provider(self.cfg.get("draft")) is not None
@@ -5252,8 +5248,6 @@ class MegatronPolicyWorkerImpl(
         for pg in self.optimizer.param_groups:
             if draft_has_schedule and all(map(_is_draft_parameter, pg["params"])):
                 continue
-            pg["max_lr"] = learning_rate
-            pg["min_lr"] = learning_rate
             if torch.is_tensor(pg["lr"]):
                 pg["lr"].fill_(learning_rate)
             else:

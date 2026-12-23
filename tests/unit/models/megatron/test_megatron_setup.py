@@ -148,7 +148,7 @@ class TestValidateModelPaths:
     def _fixed_conversion_cache_tag(self):
         with patch(
             "nemo_rl.models.megatron.setup.get_megatron_conversion_cache_tag",
-            return_value="mbridge_test",
+            return_value="mcore_test",
         ):
             yield
 
@@ -167,7 +167,7 @@ class TestValidateModelPaths:
             )
 
         assert hf_model_name == "meta-llama/Llama-3.2-1B"
-        assert pretrained_path == f"{tmp_path}/mlm/meta-llama/Llama-3.2-1B__mbridge_test"
+        assert pretrained_path == f"{tmp_path}/meta-llama/Llama-3.2-1B__mcore_test"
         assert pt_checkpoint_exists is False
 
     def test_model_name_is_local_path(self, tmp_path):
@@ -218,7 +218,7 @@ class TestValidateModelPaths:
         assert alias_path == target_path
         assert target_path == (
             f"{tmp_path}/checkpoints/model_{str(target.resolve()).replace('/', '_')}"
-            "__mbridge_test"
+            "__mcore_test"
         )
 
     @pytest.mark.parametrize("complete", [True, False])
@@ -227,7 +227,7 @@ class TestValidateModelPaths:
         from nemo_rl.models.megatron.setup import validate_model_paths
 
         # Create the checkpoint directory structure
-        checkpoint_dir = tmp_path / "checkpoints" / "test-model__mbridge_test"
+        checkpoint_dir = tmp_path / "checkpoints" / "test-model__mcore_test"
         iter_dir = checkpoint_dir / "iter_0000000"
         iter_dir.mkdir(parents=True)
         if complete:
@@ -278,14 +278,12 @@ class TestValidateModelPaths:
                 yarn_config
             )
 
-        assert (
-            base_pretrained_path == f"{tmp_path}/checkpoints/test-model__mbridge_test"
-        )
+        assert base_pretrained_path == f"{tmp_path}/checkpoints/test-model__mcore_test"
         assert "__hfovr_" not in base_pretrained_path
         assert yarn_pretrained_path.startswith(
             f"{tmp_path}/checkpoints/test-model__hfovr_"
         )
-        assert yarn_pretrained_path.endswith("__mbridge_test")
+        assert yarn_pretrained_path.endswith("__mcore_test")
         assert yarn_pretrained_path != base_pretrained_path
         assert base_checkpoint_exists is False
         assert yarn_checkpoint_exists is False
@@ -1131,7 +1129,7 @@ class TestApplyMoeConfig:
         def bridge_validate():
             model_cfg.moe_hybridep_pad_uneven_dispatch_inputs = True
 
-        megatron_cfg.validate = MagicMock(side_effect=bridge_validate)
+        megatron_cfg.finalize = MagicMock(side_effect=bridge_validate)
         config = self._base_moe_cfg(
             expert_model_parallel_size=8,
             moe_flex_dispatcher_backend="hybridep",
@@ -1143,7 +1141,7 @@ class TestApplyMoeConfig:
 
         validate_megatron_config(megatron_cfg, config)
 
-        megatron_cfg.validate.assert_called_once_with()
+        megatron_cfg.finalize.assert_called_once_with()
         assert model_cfg.moe_hybridep_pad_uneven_dispatch_inputs is False
 
     def test_hybridep_dispatch_padding_stays_enabled_without_input_prepadding(self):
@@ -1153,7 +1151,7 @@ class TestApplyMoeConfig:
             moe_hybridep_pad_uneven_dispatch_inputs=True,
         )
         megatron_cfg = SimpleNamespace(model=model_cfg)
-        megatron_cfg.validate = MagicMock()
+        megatron_cfg.finalize = MagicMock()
         config = self._base_moe_cfg(
             expert_model_parallel_size=8,
             moe_flex_dispatcher_backend="hybridep",
@@ -1161,7 +1159,7 @@ class TestApplyMoeConfig:
 
         validate_megatron_config(megatron_cfg, config)
 
-        megatron_cfg.validate.assert_called_once_with()
+        megatron_cfg.finalize.assert_called_once_with()
         assert model_cfg.moe_hybridep_pad_uneven_dispatch_inputs is True
 
     def test_hybridep_input_prepadding_requires_flex_dispatcher(self, monkeypatch):
@@ -2575,6 +2573,9 @@ class TestApplyPerformanceConfig:
 
     def test_expanded_omni_defaults_to_auto_attention(self, monkeypatch):
         """Expanded Omni uses backend dispatch without relying on a recipe."""
+        from megatron.bridge.models.nemotron.nemotron_3_5_super_vl.super_vl_config import (
+            Nemotron35SuperVLModelConfig,
+        )
         from megatron.core.transformer.enums import AttnBackend
 
         from nemo_rl.models.megatron.setup import _apply_performance_config
@@ -2582,11 +2583,10 @@ class TestApplyPerformanceConfig:
         for variable in ("NVTE_FUSED_ATTN", "NVTE_FLASH_ATTN", "NVTE_UNFUSED_ATTN"):
             monkeypatch.setenv(variable, "1")
 
-        model_cfg = SimpleNamespace(
-            gated_linear_unit=True,
-            attention_backend=AttnBackend.flash,
-            nemotron_omni_contract="expanded_sequence_v1",
-        )
+        # Only the class and these two fields are read, so skip the full recipe.
+        model_cfg = MagicMock(spec=Nemotron35SuperVLModelConfig)
+        model_cfg.gated_linear_unit = True
+        model_cfg.attention_backend = AttnBackend.flash
         _apply_performance_config(model_cfg, self._config())
 
         assert model_cfg.attention_backend is AttnBackend.auto
@@ -3614,7 +3614,7 @@ def _megatron_config(**megatron_overrides: Any) -> dict[str, Any]:
 
 
 def _dist_config_passed_to_container(
-    config: dict[str, Any], section: str = "dist"
+    config: dict[str, Any], section: str = "dist", model_cfg: Any = None
 ) -> Any:
     """Return the ``section`` config _create_megatron_config hands to PretrainConfigContainer.
 
@@ -3637,7 +3637,7 @@ def _dist_config_passed_to_container(
         patch("nemo_rl.models.megatron.setup.LoggerConfig"),
     ):
         _create_megatron_config(
-            model_cfg=MagicMock(),
+            model_cfg=model_cfg or MagicMock(),
             checkpoint_config=MagicMock(),
             config=config,
             hf_model_name="test-model",
@@ -3645,6 +3645,13 @@ def _dist_config_passed_to_container(
         )
 
     return mock_container.call_args.kwargs[section]
+
+
+@pytest.mark.mcore
+def test_result_validation_and_reruns_are_disabled():
+    """Megatron-LM validates results by default, which its plain data iterators here do not support."""
+    rerun = _dist_config_passed_to_container(_megatron_config(), "rerun_state_machine")
+    assert rerun.rerun_mode == "disabled"
 
 
 @pytest.mark.mcore
@@ -3658,17 +3665,27 @@ class TestCreateMegatronConfigSeed:
 
     def test_absent_seed_keeps_the_bridge_default(self):
         # catches: a container built with no rng, or with seed=None, when the key is absent
-        from megatron.bridge.training.config import RNGConfig
+        from megatron.training.config import RNGConfig
 
         rng = _dist_config_passed_to_container(_megatron_config(), "rng")
         assert rng.seed == RNGConfig().seed
 
     def test_null_seed_keeps_the_bridge_default(self):
         # catches: `seed: null` compared with 0 (TypeError), or passed on as RNGConfig(seed=None)
-        from megatron.bridge.training.config import RNGConfig
+        from megatron.training.config import RNGConfig
 
         cfg = {**_megatron_config(), "seed": None}
         assert _dist_config_passed_to_container(cfg, "rng").seed == RNGConfig().seed
+
+    def test_colocated_cuda_graphs_select_the_te_rng_tracker(self):
+        # catches: the TE tracker requested only on the model config, which MLM overwrites from
+        # the RNG config, so the graph manager later asserts "RNG tracker does not support cudagraphs"
+        for requested in (True, False):
+            model_cfg = MagicMock(use_te_rng_tracker=requested)
+            rng = _dist_config_passed_to_container(
+                _megatron_config(), "rng", model_cfg=model_cfg
+            )
+            assert rng.te_rng_tracker is requested
 
     def test_non_positive_seed_is_refused_at_config(self):
         # catches: seed=0 reaching initialize_megatron's bare assert after the model setup began
@@ -4487,7 +4504,7 @@ class TestSetupModelConfig:
 
     def test_model_overrides_are_finalized_and_serialized(self, tmp_path, request):
         """The reconstructed provider is the finalized, serializable config."""
-        from megatron.training.config import PretrainConfigContainer
+        from megatron.training.config.container import serialize_value
 
         from nemo_rl.models.megatron.setup import setup_model_config
 
@@ -4523,9 +4540,7 @@ class TestSetupModelConfig:
             )
 
         container_model_cfg = mocks["_create_megatron_config"].call_args.args[0]
-        serialized_model_cfg = PretrainConfigContainer._convert_value_to_dict(
-            container_model_cfg
-        )
+        serialized_model_cfg = serialize_value(container_model_cfg)
 
         assert merged_model_cfg is container_model_cfg
         assert merged_model_cfg is not model_cfg
@@ -4966,7 +4981,7 @@ class TestSetupModelAndOptimizer:
                 "freeze_moe_router": True,  # Enable MoE router freezing
                 "freeze_config": {"unfreeze_indexer": True},
                 "freeze_params_regex": r"^decoder\.indexer\.",
-            }
+            },
         }
 
         def _replace_indexer(megatron_model):
@@ -4987,6 +5002,9 @@ class TestSetupModelAndOptimizer:
             load_optimizer=True,
             additional_pre_wrap_hooks=[_replace_indexer],
         )
+
+        # catches: MLM's own telemetry setup, which disables the worker's span groups
+        assert mock_init_megatron.call_args.kwargs["setup_telemetry"] is False
 
         # Verify get_model was called (the mixed_precision_wrapper should be CustomFloat16Module)
         mock_get_model.assert_called_once()
@@ -5101,8 +5119,8 @@ class TestSetupModelAndOptimizer:
             model.embedding.word_embeddings = torch.nn.Linear(4, 4, bias=False)
             model.share_embeddings_and_output_weights = share_tied
             model.config = SimpleNamespace(mtp_num_layers=0)
-            model.shared_embedding_or_output_weight = (
-                lambda: model.embedding.word_embeddings.weight
+            model.shared_embedding_or_output_weight = lambda: (
+                model.embedding.word_embeddings.weight
             )
             return model
 
@@ -5290,6 +5308,9 @@ class TestSetupReferenceModelState:
         mock_pg_collection,
     ):
         """The built reference model sits in reference cycles; it is collected and its cache freed before return."""
+        from megatron.core.transformer.transformer_config import TransformerConfig
+        from megatron.training.models.gpt import GPTModelConfig
+
         from nemo_rl.models.megatron.setup import setup_reference_model_state
 
         mock_model = MagicMock()
@@ -5297,6 +5318,16 @@ class TestSetupReferenceModelState:
         mock_get_model.return_value = [mock_model]
         mock_global_state.return_value = MagicMock()
         mock_megatron_cfg = MagicMock()
+        mock_megatron_cfg.model = GPTModelConfig(
+            transformer=TransformerConfig(
+                num_layers=1,
+                hidden_size=8,
+                num_attention_heads=2,
+                use_cpu_initialization=True,
+            ),
+            vocab_size=16,
+            seq_length=8,
+        )
         mock_megatron_cfg.dist.use_torch_fsdp2 = False
         mock_checkpoint_exists.return_value = True
         order = []
@@ -5324,10 +5355,23 @@ class TestSetupReferenceModelState:
         mock_pg_collection,
     ):
         """Test setup_reference_model_state cleans the temporary RouterReplay registry on setup errors."""
+        from megatron.core.transformer.transformer_config import TransformerConfig
+        from megatron.training.models.gpt import GPTModelConfig
+
         from nemo_rl.models.megatron.setup import setup_reference_model_state
 
         mock_global_state.return_value = MagicMock()
         mock_megatron_cfg = MagicMock()
+        mock_megatron_cfg.model = GPTModelConfig(
+            transformer=TransformerConfig(
+                num_layers=1,
+                hidden_size=8,
+                num_attention_heads=2,
+                use_cpu_initialization=True,
+            ),
+            vocab_size=16,
+            seq_length=8,
+        )
         mock_get_model.side_effect = RuntimeError("reference model setup failed")
 
         config = {
@@ -5504,7 +5548,7 @@ class TestDraftSetup:
     @pytest.mark.parametrize(
         "draft_cfg_kind", ["absent", "dict-disabled", "typed-disabled"]
     )
-    @patch("nemo_rl.models.megatron.setup._load_checkpoint_from_path")
+    @patch("nemo_rl.models.megatron.setup.load_checkpoint")
     @patch("nemo_rl.models.megatron.setup.get_pg_collection")
     @patch("nemo_rl.models.megatron.draft.training.build_draft_model")
     def test_draft_pre_wrap_hook_is_identity_when_draft_disabled(
