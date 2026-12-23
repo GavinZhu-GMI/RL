@@ -28,6 +28,7 @@ from dataclasses import make_dataclass
 from typing import Any
 
 import pytest
+import torch
 from packaging.version import Version
 
 from nemo_rl.models.megatron import zero_train_gen_mismatch as zgm
@@ -623,8 +624,6 @@ def test_enable_batch_invariant_kernels_passes_the_recipe_settings(monkeypatch):
     monkeypatch.setattr(
         zgm, "_enable_mcore_deterministic_tuning", lambda: tuned.append(True)
     )
-    torch_swiglu: list[bool] = []
-    monkeypatch.setattr(zgm, "_use_torch_swiglu", lambda: torch_swiglu.append(True))
     unfused_norm: list[bool] = []
     monkeypatch.setattr(
         zgm, "_use_unfused_mxfp8_rmsnorm", lambda: unfused_norm.append(True)
@@ -634,7 +633,6 @@ def test_enable_batch_invariant_kernels_passes_the_recipe_settings(monkeypatch):
 
     assert shimmed == [True]
     assert tuned == [True]
-    assert torch_swiglu == [True]
     assert unfused_norm == [True]
     assert calls == [
         ("assert_te", (), {}),
@@ -642,22 +640,54 @@ def test_enable_batch_invariant_kernels_passes_the_recipe_settings(monkeypatch):
     ]
 
 
-def test_swiglu_leaves_the_triton_path(monkeypatch):
-    fused_bias_swiglu = types.ModuleType("megatron.core.fusions.fused_bias_swiglu")
-    fused_bias_swiglu.HAVE_TRITON = True  # type: ignore[attr-defined]
-    _install_fake_module(monkeypatch, fused_bias_swiglu.__name__, fused_bias_swiglu)
+@pytest.mark.mcore
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_moe_swiglu_matches_generation_in_batch_invariant_mode(monkeypatch):
+    """The training activation and generation's fused MoE kernel round alike.
 
-    zgm._use_torch_swiglu()
+    The rows are fc1 outputs and router probabilities of Qwen3-30B-A3B on which
+    Megatron-Core's torch SwiGLU and its Triton kernels give different bf16 values.
+    """
+    from megatron.core.fusions.fused_bias_swiglu import weighted_bias_swiglu_impl
+    from megatron.core.inference.moe.batch_invariant import weighted_silu_mul_bounded
+    from megatron.core.transformer.custom_layers.batch_invariant_kernels import (
+        disable_batch_invariant_mode,
+    )
 
-    assert fused_bias_swiglu.HAVE_TRITON is False
+    # These two replace process-wide functions and do not touch the activation.
+    monkeypatch.setattr(zgm, "_use_full_vocab_log_softmax", lambda: None)
+    monkeypatch.setattr(zgm, "_use_unfused_mxfp8_rmsnorm", lambda: None)
+    rows = torch.tensor(
+        [
+            [0.08935546875, -0.23046875],
+            [0.2275390625, -0.55078125],
+            [0.33984375, 0.06982421875],
+            [0.09814453125, -0.2099609375],
+        ],
+        device="cuda",
+        dtype=torch.bfloat16,
+    )
+    probs = torch.tensor(
+        [
+            0.1776743084192276,
+            0.22004324197769165,
+            0.1579647809267044,
+            0.14646856486797333,
+        ],
+        device="cuda",
+    )
+    fc1_output = rows.repeat_interleave(768, dim=1)
 
+    zgm.enable_batch_invariant_kernels(_policy_config())
+    try:
+        trained = weighted_bias_swiglu_impl(fc1_output, None, probs[:, None])
+    finally:
+        disable_batch_invariant_mode()
+    generated = weighted_silu_mul_bounded(
+        fc1_output, probs, torch.tensor(fc1_output.numel() // 2, device="cuda")
+    )
 
-def test_swiglu_raises_when_the_triton_flag_is_gone(monkeypatch):
-    fused_bias_swiglu = types.ModuleType("megatron.core.fusions.fused_bias_swiglu")
-    _install_fake_module(monkeypatch, fused_bias_swiglu.__name__, fused_bias_swiglu)
-
-    with pytest.raises(AttributeError, match="HAVE_TRITON"):
-        zgm._use_torch_swiglu()
+    assert torch.equal(trained, generated)
 
 
 class _FakeMXFP8Quantizer:

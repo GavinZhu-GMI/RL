@@ -424,27 +424,6 @@ def _use_full_vocab_log_softmax() -> None:
             setattr(model_utils, name, shim_cls(current))
 
 
-def _use_torch_swiglu() -> None:
-    """Keep Megatron-Core's bias-free SwiGLU on its torch path in batch-invariant mode.
-
-    Megatron-Core sends bias-free SwiGLU through Triton kernels whenever Triton is
-    installed, in batch-invariant mode too. They round differently from the
-    activation inside generation's fused MoE kernels, so MoE expert outputs, and
-    the train/generation KL of SwiGLU MoE models, stop matching bitwise. The torch
-    path matches generation.
-    """
-    # Deferred: Megatron-Core exists only in worker venvs.
-    from megatron.core.fusions import fused_bias_swiglu
-
-    if not hasattr(fused_bias_swiglu, "HAVE_TRITON"):
-        raise AttributeError(
-            "megatron.core.fusions.fused_bias_swiglu has no HAVE_TRITON flag, so "
-            "batch-invariant mode cannot keep SwiGLU off its Triton kernels. Find "
-            "the new switch for that path in Megatron-Core and update this function."
-        )
-    fused_bias_swiglu.HAVE_TRITON = False
-
-
 def _unfused_mxfp8_rmsnorm_fwd(rmsnorm_fwd, mxfp8_quantizer_cls):
     """Wrap TE's ``rmsnorm_fwd`` so MXFP8 output is quantized from the bf16 norm output."""
 
@@ -510,9 +489,9 @@ def _enable_mcore_deterministic_tuning() -> None:
 
 
 def enable_batch_invariant_kernels(config: PolicyConfig) -> None:
-    """Pin TE FA support, call MCore ``enable_batch_invariant_mode``, and pin rounding-sensitive kernels.
+    """Pin TE FA support, call MCore ``enable_batch_invariant_mode``, and pin the RMSNorm kernel.
 
-    SwiGLU stays on torch and RMSNorm output is quantized to MXFP8 from bf16.
+    RMSNorm output is quantized to MXFP8 from bf16.
     """
     megatron_cfg = config["megatron_cfg"]
     collective = megatron_cfg["batch_invariant_collective"]
@@ -531,7 +510,6 @@ def enable_batch_invariant_kernels(config: PolicyConfig) -> None:
     )
     _enable_mcore_deterministic_tuning()
     _use_full_vocab_log_softmax()
-    _use_torch_swiglu()
     _use_unfused_mxfp8_rmsnorm()
     print(
         "[zero_train_gen_mismatch] batch-invariant kernels enabled: "
