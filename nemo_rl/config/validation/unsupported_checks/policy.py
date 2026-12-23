@@ -239,6 +239,51 @@ def _check_megatron(policy: PolicyConfig, *, path: str, entrypoint: EntryPoint) 
     pp_enabled = megatron["pipeline_model_parallel_size"] > 1
     packing_enabled = bool(packing and packing["enabled"])
     use_fused_linear_logprobs = megatron.get("use_fused_linear_logprobs", False)
+    lora = megatron.get("peft")
+    lora_enabled = bool(lora and lora["enabled"])
+    fp8 = megatron.get("fp8_cfg")
+
+    # lora: these paths would give the rollout engine weights without the adapters
+    if path == "policy" and lora_enabled and generation is not None:
+        if generation["backend"] == "megatron":
+            # Lazy: the package __init__ imports the generation workers.
+            from nemo_rl.models.generation.megatron.config import (
+                dedicated_inference_megatron_cfg,
+            )
+
+            # the generation workers cannot load a model with adapters
+            if not generation["colocated"]["enabled"]:
+                raise_unsupported_feature(
+                    feature="Megatron LoRA + non-colocated Megatron generation",
+                    suggestion="set policy.generation.colocated.enabled=true or use another generation backend.",
+                )
+
+            # the reshard into the second model does not merge adapters
+            if dedicated_inference_megatron_cfg(policy) is not None:
+                raise_unsupported_feature(
+                    feature="Megatron LoRA + a separate colocated inference model",
+                    suggestion="give policy.generation.mcore_generation_config the parallel sizes and transformer_impl of policy.megatron_cfg.",
+                )
+        else:
+            # the bulk path sends FFN base weights; attention-only LoRA is refused too
+            if generation.get("refit_transport") == "nccl_reshard":
+                raise_unsupported_feature(
+                    feature="Megatron LoRA + refit_transport=nccl_reshard",
+                    suggestion="set policy.generation.refit_transport=null.",
+                )
+
+            # the merge would add adapters to unscaled FP8 data
+            if (
+                fp8
+                and fp8["enabled"]
+                and fp8.get("fp8_param")
+                and fp8.get("fp8_recipe") == "blockwise"
+            ):
+                raise_unsupported_feature(
+                    feature="Megatron LoRA + blockwise FP8 parameters",
+                    condition="refitting a rollout engine",
+                    suggestion="set policy.megatron_cfg.fp8_cfg.fp8_param=false.",
+                )
 
     # draft training
     if draft is not None and draft.enabled:

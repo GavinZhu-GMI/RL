@@ -32,6 +32,7 @@ uv run coverage run -a --data-file=$PROJECT_ROOT/tests/.coverage --source=$PROJE
     policy.megatron_cfg.tensor_model_parallel_size=1 \
     policy.megatron_cfg.sequence_parallel=false \
     policy.megatron_cfg.peft.enabled=true \
+    "policy.megatron_cfg.peft.target_modules=[linear_qkv,linear_proj,linear_fc1,linear_fc2]" \
     policy.megatron_cfg.peft.dim=32 \
     cluster.gpus_per_node=2 \
     cluster.num_nodes=1 \

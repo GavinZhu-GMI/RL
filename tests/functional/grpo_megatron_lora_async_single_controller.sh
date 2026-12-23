@@ -36,6 +36,7 @@ COMMON_ARGS=(
     policy.model_name=Qwen/Qwen2.5-0.5B
     policy.precision=bfloat16
     policy.megatron_cfg.peft.enabled=true
+    "policy.megatron_cfg.peft.target_modules=[linear_qkv,linear_proj,linear_fc1,linear_fc2]"
     policy.megatron_cfg.peft.dim=32
     policy.train_global_batch_size=32
     policy.train_micro_batch_size=1

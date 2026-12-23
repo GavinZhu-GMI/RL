@@ -42,11 +42,6 @@ def configure_lora(cfg: PretrainConfigContainer, policy: PolicyConfig) -> None:
             )
         cfg.model.peft = None
         return
-    if policy.get("generation") is not None:
-        raise NotImplementedError(
-            "Native MLM LoRA training is available, but adapter merging for rollout "
-            "refits is not implemented by the MLM bridge. Use a policy without rollout generation."
-        )
     if policy["megatron_cfg"].get("freeze_config"):
         raise NotImplementedError(
             "Native MLM LoRA does not yet support combining adapters with freeze_config."
@@ -75,6 +70,14 @@ def configure_lora(cfg: PretrainConfigContainer, policy: PolicyConfig) -> None:
     )
     if "share_expert_adapters" in settings:
         lora.share_expert_adapters = settings["share_expert_adapters"]
+    if "experts_shared_outer_loras" in settings:
+        lora.experts_shared_outer_loras = settings["experts_shared_outer_loras"]
+    if "experts_shared_outer_separate_gate_up" in settings:
+        lora.experts_shared_outer_separate_gate_up = settings[
+            "experts_shared_outer_separate_gate_up"
+        ]
+    if "split_qkv_adapters" in settings:
+        lora.canonical_qkv_projections = settings["split_qkv_adapters"]
     cfg.model.peft = lora
 
 
@@ -95,6 +98,7 @@ def validate_adapter_checkpoint(path: str, expected: LoRAConfig) -> None:
         "canonical_mlp_projections",
         "share_expert_adapters",
         "experts_shared_outer_loras",
+        "experts_shared_outer_separate_gate_up",
         "normalize_moe_lora",
     ):
         if getattr(saved, name) != getattr(expected, name):

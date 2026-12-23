@@ -22,6 +22,7 @@ policy:
     sequence_parallel: true
     peft:
       enabled: true
+      target_modules: [linear_qkv, linear_proj, linear_fc1, linear_fc2, in_proj]
       dim: 128
       alpha: 512
       exclude_modules: ['*out_proj*'] # Exclude all out_proj modules. When NemotronHMamba2Mixer uses cuda_kernels_forward, out_proj LoRA has no gradient.
