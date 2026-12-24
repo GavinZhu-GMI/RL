@@ -855,6 +855,15 @@ def test_validate_kl_checks_batch_invariant_mode_without_the_preset():
         zgm.validate_zero_train_gen_kl(config, check_environment=False)
 
 
+def test_batch_invariant_mode_takes_processed_logprobs():
+    """At temperature 1 without filters they are the raw ones; a server tempers them per request."""
+    config = _policy_config()
+    config["generation"]["mcore_generation_config"]["logprobs_mode"] = (
+        "processed_logprobs"
+    )
+    assert zgm.validate_batch_invariant_mode(config).violations == []
+
+
 # --------------------------------------------------------------------------- #
 # Batch-invariant checks that used to be silent config rewrites
 # --------------------------------------------------------------------------- #
@@ -866,12 +875,6 @@ def test_validate_kl_checks_batch_invariant_mode_without_the_preset():
         (lambda c: c["generation"].update(top_p=0.9), "top_p=1.0"),
         (lambda c: c["generation"].update(top_k=50), "top_k=null"),
         (lambda c: c["generation"].update(temperature=0.7), "temperature=1.0"),
-        (
-            lambda c: c["generation"]["mcore_generation_config"].update(
-                logprobs_mode="processed_logprobs"
-            ),
-            "logprobs_mode='raw_logprobs'",
-        ),
         (
             lambda c: c.update(make_sequence_length_divisible_by=1),
             "make_sequence_length_divisible_by",
@@ -897,7 +900,6 @@ def test_validate_kl_checks_batch_invariant_mode_without_the_preset():
         "top_p",
         "top_k",
         "temperature",
-        "logprobs_mode",
         "divisible_by",
         "dynamic_round",
         "no_env_vars",

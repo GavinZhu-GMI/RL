@@ -212,12 +212,6 @@ def validate_batch_invariant_mode(config: PolicyConfig) -> ZeroTrainGenValidatio
                 "transformer_impl='inference_optimized' requires "
                 "policy.precision='bfloat16'."
             )
-        if inference_cfg.get("logprobs_mode") != "raw_logprobs":
-            out.violations.append(
-                "batch_invariant_mode=True requires "
-                "policy.generation.mcore_generation_config.logprobs_mode='raw_logprobs' "
-                f"(got {inference_cfg.get('logprobs_mode')!r})."
-            )
         sampling = TrainingSamplingParams(
             top_k=generation_cfg["top_k"],
             top_p=generation_cfg["top_p"],
@@ -225,7 +219,7 @@ def validate_batch_invariant_mode(config: PolicyConfig) -> ZeroTrainGenValidatio
         )
         if sampling.temperature != 1.0 or need_top_k_or_top_p_filtering(sampling):
             out.violations.append(
-                "batch_invariant_mode=True scores raw logprobs, so it requires "
+                "batch_invariant_mode=True matches logprobs of the unfiltered distribution, so it requires "
                 "policy.generation.temperature=1.0, top_p=1.0, top_k=null "
                 f"(got temperature={sampling.temperature}, top_p={sampling.top_p}, "
                 f"top_k={sampling.top_k})."
