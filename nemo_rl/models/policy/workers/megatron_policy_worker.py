@@ -4955,6 +4955,7 @@ class MegatronPolicyWorkerImpl(
     def pause_train_step_with_offloading(self) -> None:
         """Pause the step, offloading parameters and optimizer state to CPU.
 
+        Parameters a colocated Megatron engine samples from stay on GPU.
         Pending dense/expert gradients stay on GPU. Counts, metrics and disabled
         reduction hooks are preserved until ``prepare_for_training`` resumes it.
         """
@@ -4977,7 +4978,10 @@ class MegatronPolicyWorkerImpl(
         self.model.eval()
         state["offloaded"] = True
         self.model = self.move_model(
-            self.model, "cpu", move_params=True, move_grads=False
+            self.model,
+            "cpu",
+            move_params=not self._generation_serves_train_params(),
+            move_grads=False,
         )
         # optimizer_cpu_offload offloads optimizer computation to CPU. Here we
         # only park GPU optimizer state on CPU while another RL model runs.
@@ -5156,6 +5160,21 @@ class MegatronPolicyWorkerImpl(
         )
         no_grad.__exit__(None, None, None)
 
+    def _generation_serves_train_params(self) -> bool:
+        """Whether a colocated engine samples from the training model's own param buffers.
+
+        They then stay on the GPU between training and generation: the engine's CUDA
+        graphs hold their addresses, which a round trip to the CPU changes.
+        """
+        generation_cfg = self.cfg.get("generation")
+        return (
+            generation_cfg is not None
+            and generation_cfg.get("backend") == "megatron"
+            and self.is_generation_colocated
+            and self.inference_model is None
+            and self._colocated_reshard_plan is None
+        )
+
     @wrap_with_nvtx_name("megatron_policy_worker/offload_after_refit")
     def offload_after_refit(self):
         """Offload as much as possible on the CPU."""
@@ -5167,15 +5186,6 @@ class MegatronPolicyWorkerImpl(
         no_grad = torch.no_grad()
         no_grad.__enter__()
         keep_shared_buffer = self._uses_mxfp8_overlap_shared_param_buffer()
-        # Non-reshard colocated serves both models from the same param buffers.
-        generation_cfg = self.cfg.get("generation")
-        keep_params_for_generation = (
-            generation_cfg is not None
-            and generation_cfg.get("backend") == "megatron"
-            and self.is_generation_colocated
-            and self.inference_model is None
-            and self._colocated_reshard_plan is None
-        )
         # MambaMixer.eval() recomputes and caches a state transition decay,
         # -torch.exp(self.A_log.float()). Set the model in inference mode
         # before offloading the model parameters (including self.A_log).
@@ -5183,7 +5193,9 @@ class MegatronPolicyWorkerImpl(
         self.model = self.move_model(
             self.model,
             "cpu",
-            move_params=not (keep_shared_buffer or keep_params_for_generation),
+            move_params=not (
+                keep_shared_buffer or self._generation_serves_train_params()
+            ),
             move_grads=not keep_shared_buffer,
         )
         torch.randn(1).cuda()  # wake up torch allocator

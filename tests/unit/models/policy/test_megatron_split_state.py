@@ -2146,6 +2146,22 @@ class TestPauseTrainStepWithOffloading:
         with pytest.raises(RuntimeError, match="no train step open"):
             w.pause_train_step_with_offloading()
 
+    @pytest.mark.parametrize("separate_inference_model", [False, True])
+    def test_params_a_colocated_engine_samples_from_stay_on_the_gpu(
+        self, mock_module_symbols, separate_inference_model
+    ):
+        """The engine's CUDA graphs hold the addresses of those params, which a move changes."""
+        w = self._worker()
+        w.cfg = {**w.cfg, "generation": {"backend": "megatron"}}
+        w.is_generation_colocated = True
+        w.inference_model = MagicMock() if separate_inference_model else None
+        w._colocated_reshard_plan = None
+        buffers = (*w.model.buffers, *w.model.expert_parallel_buffers)
+        with patch(f"{WORKER_MOD}.DistributedDataParallel", type(w.model)):
+            w.pause_train_step_with_offloading()
+        for buffer in buffers:
+            assert buffer.calls == [("offload", separate_inference_model, False)]
+
     def test_rejects_unsupported_model_without_mutating_state(
         self, mock_module_symbols
     ):

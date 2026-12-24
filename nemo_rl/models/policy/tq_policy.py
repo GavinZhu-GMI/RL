@@ -451,7 +451,8 @@ class TQPolicy(TQDriverMixin, Policy):
     # ``begin``, so no step identifier is threaded through the API):
     #   begin_train_step                    — open step; broadcast loss_fn/gbs/mbs
     #   train_microbatches_from_meta (N×)   — DP-sharded fwd/bwd, grads accumulate
-    #   pause_train_step_with_offloading — park params/optimizer; keep GPU grads
+    #   pause_train_step_with_offloading — park params/optimizer; keep GPU grads (and
+    #                                     params a colocated Megatron engine samples from)
     #   prepare_for_training              — restore an offloaded step
     #   finish_train_step                   — all_reduce + opt.step + sched.step
     #   abort_train_step                    — drop accumulators, no opt.step
@@ -482,7 +483,8 @@ class TQPolicy(TQDriverMixin, Policy):
     def pause_train_step_with_offloading(self) -> None:
         """Pause the step, offloading parameters and optimizer state to CPU.
 
-        Pending gradients stay on GPU while the critic runs. Resume with
+        Pending gradients stay on GPU while the critic runs, and so do parameters
+        that a colocated Megatron engine samples from. Resume with
         ``prepare_for_training``. Only Megatron DDP supports this lifecycle.
         """
         futures = self.worker_group.run_all_workers_single_data(
