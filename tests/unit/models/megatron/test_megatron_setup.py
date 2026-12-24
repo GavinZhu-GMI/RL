@@ -4321,6 +4321,46 @@ class TestSetupModelConfig:
         model_cfg.__post_init__ = MagicMock()
         return model_cfg
 
+    def test_lora_is_in_the_config_that_the_worker_finalizes(self, request):
+        """Catches LoRA set after the first finalize(), whose native LoRA checks then never run."""
+        from nemo_rl.models.megatron.setup import setup_model_config
+
+        self._apply_patches(request)
+        lora = {
+            "enabled": True,
+            "target_modules": ["linear_qkv"],
+            "exclude_modules": [],
+            "dim": 8,
+            "alpha": 16,
+            "dropout": 0.0,
+            "dropout_position": "pre",
+            "lora_A_init_method": "xavier",
+            "lora_B_init_method": "zero",
+            "a2a_experimental": False,
+            "lora_dtype": None,
+        }
+        config = {
+            "pretrained_checkpoint": None,
+            "hf_config_overrides": {},
+            "megatron_cfg": {"peft": lora},
+        }
+        with (
+            patch("transformers.AutoConfig.from_pretrained"),
+            patch("nemo_rl.models.megatron.setup.AutoBridge") as bridge,
+        ):
+            bridge.from_hf_config.return_value.get_model_config.return_value = (
+                self._make_model_cfg_mock()
+            )
+            megatron_cfg, _ = setup_model_config(
+                config,
+                rank=0,
+                dtype=torch.bfloat16,
+                hf_model_name="test-model",
+                pretrained_path="/fake/path",
+                skip_weight_load=True,
+            )
+        assert megatron_cfg.model.peft.dim == 8
+
     @pytest.mark.parametrize(
         ("pretrained_checkpoint", "skip_weight_load"),
         [
@@ -4951,6 +4991,7 @@ class TestSetupModelAndOptimizer:
 
         mock_megatron_cfg = MagicMock()
         mock_megatron_cfg.ft = None
+        mock_megatron_cfg.model.peft = None
         mock_megatron_cfg.model.vocab_size = 32000
         mock_megatron_cfg.model.make_vocab_size_divisible_by = 128
         mock_megatron_cfg.model.tensor_model_parallel_size = 1
