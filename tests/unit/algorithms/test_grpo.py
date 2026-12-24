@@ -9077,7 +9077,13 @@ def _fused_linear_logprobs_policy(**generation: Any) -> dict[str, Any]:
             "use_fused_linear_logprobs": True,
         },
         "sequence_packing": {"enabled": False},
-        "generation": {"top_k": None, "top_p": 1.0, "temperature": 1.0, **generation},
+        "generation": {
+            "backend": "vllm",
+            "top_k": None,
+            "top_p": 1.0,
+            "temperature": 1.0,
+            **generation,
+        },
     }
 
 
