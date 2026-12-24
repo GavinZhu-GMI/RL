@@ -273,6 +273,7 @@ def _apply_optional_inference_config_kwargs(
         "prefix_cache_ttl_seconds": float,
         "prefix_caching_routing_alpha": float,
         "logging_step_interval": int,
+        "sampling_backend": str,
     }
     for key, enum_type in enum_fields.items():
         if key in mcore_generation_config:
@@ -1171,7 +1172,12 @@ class MegatronGenerationMixin:
             parsers=gen_cfg["parsers"],
             verbose=False,
             sock=reserved_socket,
-            multimodal_prompt_config=self.inference_wrapped_model.multimodal_prompt_config,
+            # only the multimodal wrappers have one
+            multimodal_prompt_config=getattr(
+                self.inference_wrapped_model, "multimodal_prompt_config", None
+            ),
+            # the server's default is loopback, and base_url names this address
+            hostname=ip,
             # The frontend hashes prompts so the coordinator does not have to.
             # Whether it bothers follows from the routing policy, so pass that
             # rather than encoding the decision here; the block size is only the
