@@ -219,8 +219,8 @@ def mock_module_symbols():
         "LossPostProcessor": MagicMock(),
         "broadcast_loss_metrics_from_last_stage": lambda m: m,
         "get_pg_collection": MagicMock(mp=MagicMock()),
-        "logical_and_across_model_parallel_group": lambda v, mp_group: v,
-        "reduce_max_stat_across_model_parallel_group": lambda v, mp_group: v,
+        "logical_and_across_model_parallel_group": lambda v, group: v,
+        "reduce_max_stat_across_model_parallel_group": lambda v, group: v,
         "aggregate_training_statistics": agg_ret,
         "get_moe_metrics": MagicMock(return_value={}),
     }
