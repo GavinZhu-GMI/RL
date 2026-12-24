@@ -180,11 +180,14 @@ def test_direct_checkpoint_iteration_cannot_select_a_different_step(monkeypatch)
         runtime.checkpoint_load_selector("/checkpoint/iter_0000012", 13)
     with pytest.raises(NotImplementedError, match="native iteration selector"):
         runtime.checkpoint_load_selector("/checkpoint/release", None)
-    monkeypatch.setattr(
-        runtime, "get_load_checkpoint_path", lambda *args: "/checkpoint/iter_0000012"
+    # Catches: iteration zero read as "no step", or refused because the root has no tracker.
+    assert runtime.checkpoint_load_selector("/checkpoint/iter_0000000", None) == (
+        "/checkpoint",
+        0,
     )
-    with pytest.raises(NotImplementedError, match="iteration zero"):
-        runtime.checkpoint_load_selector("/checkpoint/iter_0000000", None)
+    # Catches: a name without the padding loads the padded directory beside it.
+    with pytest.raises(ValueError, match="not from iter_12"):
+        runtime.checkpoint_load_selector("/checkpoint/iter_12", None)
 
 
 def test_preserve_rng_restores_cpu_streams_after_error():
