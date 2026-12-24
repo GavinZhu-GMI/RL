@@ -876,6 +876,9 @@ def setup_model_config(
 
     _validate_dtype_config(dtype, megatron_cfg.model, megatron_cfg.optimizer)
 
+    # Before the first finalize(): it runs the native validation, LoRA's part included, only once.
+    configure_lora(megatron_cfg, config)
+
     return megatron_cfg, model_cfg
 
 
@@ -2330,7 +2333,6 @@ def setup_model_and_optimizer(
     additional_pre_wrap_hooks: Optional[list[Callable]] = None,
     load_weights: bool = True,
 ):
-    configure_lora(megatron_cfg, policy_cfg)
     if megatron_cfg.model.peft is not None and not load_weights:
         raise ValueError("Native MLM PEFT requires loading the frozen base checkpoint")
     validate_megatron_config(megatron_cfg, policy_cfg)
