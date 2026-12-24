@@ -24,8 +24,6 @@ This test:
 5. Asserts that the converted DCP and Megatron checkpoints are identical and match the original HF checkpoint
 """
 
-import gc
-import importlib.util
 import os
 import tempfile
 import time
@@ -42,17 +40,6 @@ from nemo_rl.models.megatron.community_import import (
     import_model_from_hf_name,
 )
 from nemo_rl.models.policy.lm_policy import Policy
-
-_CONVERTER_PATH = os.path.normpath(
-    os.path.join(
-        os.path.dirname(__file__), "../../examples/converters/convert_lora_to_hf.py"
-    )
-)
-_spec = importlib.util.spec_from_file_location("convert_lora_to_hf", _CONVERTER_PATH)
-_convert_lora_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_convert_lora_mod)
-merge_lora_to_hf = _convert_lora_mod.merge_lora_to_hf
-export_lora_adapter_to_hf = _convert_lora_mod.export_lora_adapter_to_hf
 
 
 def create_test_config() -> Dict[str, Any]:
@@ -335,19 +322,6 @@ def convert_megatron_to_hf_checkpoint(
     return hf_path
 
 
-def create_megatron_lora_checkpoint(
-    model_name: str, base_ckpt_path: str, temp_dir: str
-) -> str:
-    """Build a Megatron model with LoRA, apply a known perturbation, and save only the adapter weights.
-
-    Returns the path to the LoRA adapter checkpoint directory (iter_XXXXXXX format).
-    """
-    raise NotImplementedError(
-        "Native MLM adapter round-trip requires bridge adapter reconstruction "
-        "and HF adapter conversion support."
-    )
-
-
 def main():
     """Main test function."""
     print("=" * 80)
@@ -397,39 +371,6 @@ def main():
             megatron_checkpoint_path, model_name, temp_dir
         )
 
-        # Step 5b: Create LoRA adapter checkpoint on top of the Megatron base
-        print("\n" + "=" * 60)
-        print("STEP 5b: Creating Megatron LoRA adapter checkpoint")
-        print("=" * 60)
-        lora_adapter_path = create_megatron_lora_checkpoint(
-            model_name, megatron_checkpoint_path, temp_dir
-        )
-
-        # Step 5c: Merge LoRA adapter + base and export to HF
-        # Calls the actual merge_lora_to_hf function from the converter script.
-        print("\n" + "=" * 60)
-        print("STEP 5c: Merging LoRA adapter with base and exporting to HF")
-        print("=" * 60)
-        lora_merged_hf_path = os.path.join(temp_dir, "lora_merged_hf")
-        merge_lora_to_hf(
-            base_ckpt=megatron_checkpoint_path,
-            adapter_ckpt=lora_adapter_path,
-            hf_model_name=model_name,
-            hf_ckpt_path=lora_merged_hf_path,
-        )
-
-        # Step 5d: Export LoRA adapter only in HuggingFace PEFT format
-        print("\n" + "=" * 60)
-        print("STEP 5d: Exporting LoRA adapter only (PEFT format)")
-        print("=" * 60)
-        lora_adapter_hf_path = os.path.join(temp_dir, "lora_adapter_hf")
-        export_lora_adapter_to_hf(
-            base_ckpt=megatron_checkpoint_path,
-            adapter_ckpt=lora_adapter_path,
-            hf_model_name=model_name,
-            hf_ckpt_path=lora_adapter_hf_path,
-        )
-
         # Step 6: Load converted models and compare
         print("\n" + "=" * 60)
         print("STEP 6: Loading converted models and comparing")
@@ -472,93 +413,6 @@ def main():
 
         print("✓ Automodel DCP and Megatron roundtrip checkpoints are identical!")
 
-        # LoRA merged model: should have same keys as original but different values
-        # (because the LoRA adapter perturbs the weights).
-        print("Comparing LoRA-merged HF model with Original HF model...")
-        lora_merged_model = AutoModelForCausalLM.from_pretrained(
-            lora_merged_hf_path, torch_dtype=torch.bfloat16, trust_remote_code=True
-        )
-        lora_merged_state_dict = get_model_state_dict(lora_merged_model)
-
-        lora_merged_keys = set(lora_merged_state_dict.keys())
-        assert lora_merged_keys == set(original_state_dict.keys()), (
-            f"LoRA merged model key mismatch.\n"
-            f"  Extra: {lora_merged_keys - set(original_state_dict.keys())}\n"
-            f"  Missing: {set(original_state_dict.keys()) - lora_merged_keys}"
-        )
-        print("✓ LoRA merged model has the expected key structure")
-
-        # The merged model should differ from the original because LoRA
-        # perturbations have been folded in.
-        any_different = False
-        for key in original_state_dict:
-            v_orig = original_state_dict[key]
-            v_lora_merged = lora_merged_state_dict[key]
-            if isinstance(v_orig, torch.Tensor) and not torch.allclose(
-                v_orig, v_lora_merged, rtol=1e-5, atol=1e-5
-            ):
-                any_different = True
-                break
-        assert any_different, (
-            "LoRA-merged model weights are identical to the original — "
-            "the adapter perturbation was not applied."
-        )
-        print("✓ LoRA merged model weights differ from original (adapter was applied)")
-
-        # Forward pass sanity check
-        test_input_lora = torch.randint(0, 1000, (1, 10))
-        with torch.no_grad():
-            lora_output = lora_merged_model(test_input_lora)
-        print("✓ LoRA merged model can perform forward pass")
-        del lora_merged_model
-        gc.collect()
-
-        # Adapter-only (PEFT) export assertions
-        print("Verifying adapter-only PEFT export...")
-        adapter_config_path = os.path.join(lora_adapter_hf_path, "adapter_config.json")
-        assert os.path.exists(adapter_config_path), (
-            f"adapter_config.json not found in {lora_adapter_hf_path}"
-        )
-        weight_candidates = ["adapter_model.safetensors", "adapter_model.bin"]
-        weight_file_found = any(
-            os.path.exists(os.path.join(lora_adapter_hf_path, f))
-            for f in weight_candidates
-        )
-        assert weight_file_found, (
-            f"No adapter weight file found in {lora_adapter_hf_path}. "
-            f"Expected one of: {weight_candidates}"
-        )
-        print(
-            "✓ PEFT adapter directory has expected files (adapter_config.json + weights)"
-        )
-
-        # Verify the adapter-only export produces the same merged weights as Step 7c
-        # by calling merge_lora_to_hf again with the same Megatron adapter. This
-        # avoids tied-weight complications from PeftModel.merge_and_unload().
-        adapter_only_merged_hf_path = os.path.join(temp_dir, "adapter_only_merged_hf")
-        merge_lora_to_hf(
-            base_ckpt=megatron_checkpoint_path,
-            adapter_ckpt=lora_adapter_path,
-            hf_model_name=model_name,
-            hf_ckpt_path=adapter_only_merged_hf_path,
-        )
-        adapter_only_merged_model = AutoModelForCausalLM.from_pretrained(
-            adapter_only_merged_hf_path,
-            torch_dtype=torch.bfloat16,
-            trust_remote_code=True,
-        )
-        adapter_only_merged_state_dict = get_model_state_dict(adapter_only_merged_model)
-        assert_state_dicts_equal(
-            adapter_only_merged_state_dict,
-            lora_merged_state_dict,
-            "adapter-only export + merge_lora_to_hf (Step 7d)",
-            "lora merged (Step 7c)",
-        )
-        print("✓ adapter-only merge via merge_lora_to_hf matches Step 7c")
-
-        del adapter_only_merged_model
-        gc.collect()
-
         # Verify that both converted models have the expected structure
         expected_keys = set(original_state_dict.keys())
         dcp_keys = set(dcp_converted_state_dict.keys())
@@ -581,14 +435,10 @@ def main():
             dcp_output = dcp_converted_model(test_input)
             megatron_output = megatron_converted_model(test_input)
 
-        print(
-            "✓ Automodel DCP, Megatron, and LoRA merged models can perform forward passes"
-        )
+        print("✓ Automodel DCP and Megatron models can perform forward passes")
 
         print("\n" + "=" * 80)
-        print(
-            "✓ ALL TESTS PASSED (DCP v1, DCP v2, Megatron, LoRA merge, LoRA adapter-only PEFT)!"
-        )
+        print("✓ ALL TESTS PASSED (Automodel DCP, Megatron)!")
         print("=" * 80)
 
 

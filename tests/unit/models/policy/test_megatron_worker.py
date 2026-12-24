@@ -3899,6 +3899,7 @@ def create_megatron_test_config(
     return {
         "model_name": model_name,
         "tokenizer": {"name": model_name},
+        "max_total_sequence_length": 1024,
         "generation_batch_size": 2,  # Small batch size for testing
         "train_global_batch_size": 8,
         "train_micro_batch_size": 2,

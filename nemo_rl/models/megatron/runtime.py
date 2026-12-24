@@ -228,19 +228,13 @@ def checkpoint_load_selector(path: str, step: int | None) -> tuple[str, int | No
             f"direct checkpoint {path!r} has no native iteration selector."
         )
     iteration = int(match.group(1))
+    if name != f"iter_{iteration:07d}":
+        raise ValueError(
+            f"Checkpoint {path!r}: MLM loads iteration {iteration} from "
+            f"iter_{iteration:07d}, not from {name}"
+        )
     if step is not None and step != iteration:
         raise ValueError("Checkpoint path and ckpt_step select different iterations")
-    # The pinned native selector tests ckpt_step by truthiness; never let step zero
-    # accidentally select a newer tracker or a missing root.
-    if iteration == 0:
-        from megatron.training.config import CheckpointConfig
-
-        selected = get_load_checkpoint_path(root, CheckpointConfig())
-        if os.path.normpath(selected) != os.path.normpath(path):
-            raise NotImplementedError(
-                "Pinned MLM cannot explicitly select iteration zero unless the root tracker "
-                "also selects zero. An upstream checkpoint selector fix is required."
-            )
     return root, iteration
 
 

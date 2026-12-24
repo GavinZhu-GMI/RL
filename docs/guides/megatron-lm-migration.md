@@ -53,7 +53,7 @@ The existing tokenizer fallback was checked against the 5.21.1 source.
   (`get_megatron_conversion_cache_tag`), so an older conversion is not reused. The
   `megatron_bridge` input-format spelling is retained for native builder-backed
   checkpoints; it does not imply legacy metadata compatibility.
-- **PEFT/LoRA:** native training, warm-start and resume paths use the LoRA of MLM #9765. The base is loaded before adapters are attached; resumed adapters take precedence over the warm-start donor. The reference uses zero adapters or the original donor, with an independent transformer config and no policy progress/RNG restoration. Adapter-only saves include native mutable FP8/router state and any additional trainable critic/draft parameters. Existing `policy.megatron_cfg.peft` settings map to native `model.peft`; use an explicit nonempty target list. Legacy adapter metadata, automatic all-linear targeting and HF adapter/merged-model export remain unsupported. Rollout refits send merged weights. Config validation refuses LoRA where the rollout engine would not get the adapters: non-colocated Megatron generation, a separate colocated Megatron inference model, `refit_transport=nccl_reshard` and blockwise `fp8_param`. Setup also rejects `freeze_config` and fused linear-logprob combinations; native validation handles the remaining unsupported precision/parallelism combinations. See the [LoRA guide](lora.md).
+- **PEFT/LoRA:** native training, warm-start and resume paths use the LoRA of MLM #9765. The base is loaded before adapters are attached; resumed adapters take precedence over the warm-start donor. The reference uses zero adapters or the original donor, with an independent transformer config and no policy progress/RNG restoration. Adapter-only saves include native mutable FP8/router state and any additional trainable critic/draft parameters. Existing `policy.megatron_cfg.peft` settings map to native `model.peft`; use an explicit nonempty target list. Legacy adapter metadata, automatic all-linear targeting and HF adapter/merged-model export remain unsupported. Rollout refits send merged weights. Config validation refuses LoRA where the rollout engine would not get the adapters: non-colocated Megatron generation, a colocated Megatron inference model in another parallel layout or with TP>1, `refit_transport=nccl_reshard` and blockwise `fp8_param`. Setup also rejects `freeze_config` and fused linear-logprob combinations; native validation handles the remaining unsupported precision/parallelism combinations. See the [LoRA guide](lora.md).
 - **ModelOpt/QARL:** the quantized worker fails before calibration or cache
   publication, and the quantized export entry point fails explicitly. The
   pinned native bridge converter does not persist/restore ModelOpt reconstruction
@@ -61,15 +61,16 @@ The existing tokenizer fallback was checked against the 5.21.1 source.
   [native conversion checkpoint code](https://github.com/NVIDIA/Megatron-LM/blob/8509306a8f72509f7758f6b342b8a0ee76d4f14e/megatron/bridge/conversion/checkpoint.py).
 - **Checkpoint selectors:** direct `iter_N` paths become explicit root/iteration
   selections. Direct release or arbitrary directory names are unavailable through
-  the native training loader. Iteration zero is allowed only when the root tracker
-  also selects zero, because the pinned selector tests the step by truthiness.
+  the native training loader.
   See [native checkpointing](https://github.com/NVIDIA/Megatron-LM/blob/8509306a8f72509f7758f6b342b8a0ee76d4f14e/megatron/training/checkpointing.py).
 - **Draft-specific LR override on resume:** native `override_opt_param_scheduler`
   replaces per-group LR bounds with the policy bounds. The adapter rejects such a
   resume when it would erase a distinct draft LR; use checkpoint scheduler settings
   until native override handling preserves those groups.
 - **Conversion/storage limits:** native conversion currently uses local filesystem
-  checkpoint paths; MSC conversion and destructive `low_memory_save` are not
+  checkpoint paths, and so does reading the model config of a checkpoint (a
+  `megatron_bridge` pretrained checkpoint, a LoRA resume, `peft.restore_from`): an
+  `msc://` path fails there. MSC conversion and destructive `low_memory_save` are not
   supplied by this port. Ordinary export uses native loading with explicit target
   topology; CPU export clears sequence, virtual-pipeline, and uneven-pipeline
   settings when collapsing to one rank.

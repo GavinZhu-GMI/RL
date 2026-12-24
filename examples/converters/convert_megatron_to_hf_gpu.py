@@ -19,6 +19,7 @@ from typing import Any, Optional
 import torch
 import yaml
 from megatron.bridge import AutoBridge
+from megatron.bridge.conversion.checkpoint import load_model_config
 from megatron.core import parallel_state
 from nemo_rl.models.megatron.community_import import (
     require_full_model_export_checkpoint,
@@ -99,6 +100,19 @@ def export_model_from_megatron_gpu(
         hf_model_name, trust_remote_code=True, **hf_overrides
     )
 
+    saved_config, _ = load_model_config(input_path)
+    # The saved stage split fits the saved pipeline size only. load_megatron_model then
+    # clears pipeline_model_parallel_layout and the stage marks of hybrid_layer_pattern.
+    stage_overrides = (
+        {
+            "virtual_pipeline_model_parallel_size": None,
+            "num_layers_in_first_pipeline_stage": None,
+            "num_layers_in_last_pipeline_stage": None,
+        }
+        if pp == 1 or pp != saved_config.transformer.pipeline_model_parallel_size
+        else {}
+    )
+
     megatron_model = bridge.load_megatron_model(
         input_path,
         mp_overrides={
@@ -107,6 +121,9 @@ def export_model_from_megatron_gpu(
             "expert_model_parallel_size": ep,
             "expert_tensor_parallel_size": etp,
             "sequence_parallel": sequence_parallel,
+            "context_parallel_size": 1,
+            "hierarchical_context_parallel_sizes": None,
+            **stage_overrides,
         },
         wrap_with_ddp=False,
     )

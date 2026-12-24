@@ -106,6 +106,7 @@ checkpointing:
   save_data_plane: false                           # required for msc:// (no data-plane snapshots yet)
 ```
 
+- **Megatron limit:** the model config of a checkpoint cannot be read from an `msc://` path, so a LoRA resume, `peft.restore_from` and a `megatron_bridge` pretrained checkpoint need a filesystem path.
 - **Profile:** point `MSC_CONFIG` at an MSC JSON/YAML config on every Ray process, e.g. `{"profiles": {"my-s3": {"storage_provider": {"type": "s3", "options": {"base_path": "<bucket>/<prefix>", "region_name": "us-east-2"}}}}}`. Credentials come from the usual AWS environment/role chain; keep them out of the config file.
 - **Publish marker:** a step is written directly under `step_N/` and only becomes visible to resume and retention after an `_SUCCESS` object is written once every shard (including async writes) has finished. An unfinished step is never resumed.
 - **No overwrite:** saving into an existing `step_N` raises `FileExistsError`; use a fresh `checkpoint_dir` prefix for a new run.

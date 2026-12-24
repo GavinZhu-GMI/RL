@@ -509,15 +509,12 @@ def _import_across_ranks(rank: int, tmp_path: Path, overwrite: bool) -> None:
                 def finalize(self):
                     pass
 
-                def initialize_model_parallel(self, seed):
-                    pass
-
-                def provide_distributed_model(self, wrap_with_ddp, post_wrap_hook):
-                    return [SimpleNamespace(config=SimpleNamespace())]
-
             class FakeBridge:
-                def to_megatron_provider(self, load_weights):
+                def get_model_config(self):
                     return FakeProvider()
+
+                def get_model(self, model_config, *, load_weights, wrap_with_ddp):
+                    return [SimpleNamespace(config=model_config)]
 
                 def save_megatron_model(self, megatron_model, staging_path):
                     saved_paths.append(staging_path)
