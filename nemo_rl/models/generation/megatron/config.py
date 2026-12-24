@@ -104,6 +104,7 @@ class MCoreGenerationSpecificArgs(TypedDict):
     the merge and never reach `megatron_cfg`.
     """
 
+    # Serves on the node's address without authentication: isolated networks only.
     expose_http_server: bool
     http_server_num_replicas: NotRequired[int]
     parsers: list[str]
@@ -147,6 +148,10 @@ class MCoreGenerationSpecificArgs(TypedDict):
     # copies the policy's LoRA into slot k and keeps the others, and `load_lora_slot` fills one
     # from a checkpoint. Unset: the policy's LoRA only.
     num_lora_slots: NotRequired[int]
+
+    # How a token is drawn. Default: 'flashinfer'. 'torch' also serves a seed per request, whose
+    # draws do not depend on the other requests in the batch.
+    sampling_backend: NotRequired[Literal["torch", "flashinfer"]]
 
     # Dynamic-batching scheduler mode. Options:
     # - 'legacy': resolve the previous forward pass before preparing the next one.

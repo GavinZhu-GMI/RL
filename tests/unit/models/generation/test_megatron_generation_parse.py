@@ -88,6 +88,7 @@ def test_optional_inference_config_kwargs_are_typed_and_forwarded():
             "prefix_cache_ttl_seconds": "300",
             "prefix_caching_routing_alpha": "0.75",
             "logging_step_interval": "10",
+            "sampling_backend": "torch",
         },
     )
 
@@ -102,6 +103,7 @@ def test_optional_inference_config_kwargs_are_typed_and_forwarded():
         "prefix_cache_ttl_seconds": 300.0,
         "prefix_caching_routing_alpha": 0.75,
         "logging_step_interval": 10,
+        "sampling_backend": "torch",
     }
 
 
@@ -403,6 +405,7 @@ def _start_stubbed_http_server(
     *,
     gen_cfg_extra: dict | None = None,
     sampling_cfg: dict | None = None,
+    wrapper: SimpleNamespace | None = None,
 ) -> dict:
     """Run ``_setup_openai_api_server`` against a stubbed MCore server; return its kwargs."""
     started = {}
@@ -444,11 +447,21 @@ def _start_stubbed_http_server(
             }
         },
         _reserved_http_server_port=None,
-        inference_wrapped_model=SimpleNamespace(multimodal_prompt_config=None),
+        inference_wrapped_model=wrapper
+        or SimpleNamespace(multimodal_prompt_config=None),
     )
 
     MegatronGenerationMixin._setup_openai_api_server(worker)
     return started
+
+
+@pytest.mark.mcore
+def test_http_server_of_a_text_model_binds_the_address_it_reports(monkeypatch):
+    """A text wrapper has no multimodal prompt config, and MCore's default host is loopback."""
+    started = _start_stubbed_http_server(monkeypatch, wrapper=SimpleNamespace())
+
+    assert started["multimodal_prompt_config"] is None
+    assert started["hostname"] == "10.0.0.5"
 
 
 @pytest.mark.mcore
