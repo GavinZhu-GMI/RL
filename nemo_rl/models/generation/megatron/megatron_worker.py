@@ -550,13 +550,19 @@ class MegatronGenerationMixin:
             # an already-built model (reported upstream), so this mirrors its
             # construction-time setup.
             # TODO: switch to the upstream API once it exists.
+            # These managers replay generation only. A forward-only manager installs no
+            # `save_for_backward` observer, which would otherwise stay on through training.
             for module in lang_module.modules():
                 if not isinstance(module, GraphableMegatronModule):
                     continue
                 if hasattr(module, "create_mcore_cudagraph_manager"):
-                    module.create_mcore_cudagraph_manager(module.config)
+                    module.create_mcore_cudagraph_manager(
+                        module.config, need_backward=False
+                    )
                 else:
-                    module.cudagraph_manager = CudaGraphManager(module.config)
+                    module.cudagraph_manager = CudaGraphManager(
+                        module.config, need_backward=False
+                    )
 
             # Handle MTP as well.
             # TODO: this path only becomes testable once #3331 merges.
