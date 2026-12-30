@@ -210,6 +210,112 @@ def test_mxfp8_skip_weight_load_defers_http_server_until_refit(
     assert lm_policy.Policy.call_args.kwargs["is_refit_destination"] is True
 
 
+def _tiny_gpt_model():
+    from megatron.core.models.gpt.gpt_layer_specs import (
+        get_gpt_layer_with_transformer_engine_spec,
+    )
+    from megatron.core.models.gpt.gpt_model import GPTModel
+    from megatron.core.transformer.transformer_config import TransformerConfig
+
+    config = TransformerConfig(
+        num_layers=2, hidden_size=64, num_attention_heads=4, use_cpu_initialization=True
+    )
+    return GPTModel(
+        config,
+        get_gpt_layer_with_transformer_engine_spec(),
+        vocab_size=100,
+        max_sequence_length=4,
+    )
+
+
+def _tiny_hybrid_model():
+    from megatron.core.models.hybrid.hybrid_layer_specs import hybrid_stack_spec
+    from megatron.core.models.hybrid.hybrid_model import HybridModel
+    from megatron.core.process_groups_config import ProcessGroupCollection
+    from megatron.core.transformer.transformer_config import TransformerConfig
+
+    # "M*-": one Mamba, one attention and one MLP layer.
+    config = TransformerConfig(
+        num_layers=3,
+        hidden_size=256,
+        num_attention_heads=4,
+        use_cpu_initialization=True,
+    )
+    return HybridModel(
+        config=config,
+        hybrid_stack_spec=hybrid_stack_spec,
+        vocab_size=100,
+        max_sequence_length=4,
+        hybrid_layer_pattern="M*-",
+        pg_collection=ProcessGroupCollection.use_mpu_process_groups(),
+    )
+
+
+@pytest.fixture
+def megatron_single_rank(tmp_path):
+    """Megatron parallel state for one rank, with the RNG tracker CUDA graphs need."""
+    import torch.distributed as dist
+    from megatron.core import parallel_state
+    from megatron.core.tensor_parallel.random import (
+        initialize_rng_tracker,
+        model_parallel_cuda_manual_seed,
+    )
+    from megatron.core.transformer.cuda_graphs import (
+        CudaGraphManager,
+        _CudagraphGlobalRecord,
+    )
+
+    created_process_group = not dist.is_initialized()
+    if created_process_group:
+        dist.init_process_group(
+            backend="nccl",
+            rank=0,
+            world_size=1,
+            init_method=f"file://{tmp_path / 'mcore_pg_init'}",
+        )
+    parallel_state.destroy_model_parallel()
+    initialize_rng_tracker(use_te_rng_tracker=True, force_reset=True)
+    parallel_state.initialize_model_parallel(1, 1)
+    model_parallel_cuda_manual_seed(123)
+    try:
+        yield
+    finally:
+        _CudagraphGlobalRecord._disable_saved_tensors_observer()
+        CudaGraphManager.global_mempool = None
+        parallel_state.destroy_model_parallel()
+        if created_process_group:
+            dist.destroy_process_group()
+
+
+@pytest.mark.mcore
+@pytest.mark.parametrize("build_model", [_tiny_gpt_model, _tiny_hybrid_model])
+@pytest.mark.parametrize("scope", ["block", "layer"])
+def test_colocated_inference_graph_managers_install_no_backward_observer(
+    megatron_single_rank, build_model, scope
+) -> None:
+    # catches: managers built with the default need_backward, whose `save_for_backward`
+    # observer no training graph ever takes off, so training runs with it installed
+    original_save = torch.autograd.function.FunctionCtx.save_for_backward
+    worker = SimpleNamespace(
+        cfg={
+            "generation": {
+                "backend": "megatron",
+                "mcore_generation_config": {
+                    "cuda_graph_impl": "local",
+                    "inference_cuda_graph_scope": scope,
+                },
+            }
+        },
+        is_generation_colocated=True,
+        _colocated_reshard_plan=None,
+        model=build_model(),
+    )
+
+    MegatronGenerationMixin._setup_colocated_cuda_graph_managers(worker)
+
+    assert torch.autograd.function.FunctionCtx.save_for_backward is original_save
+
+
 @pytest.mark.mcore
 def test_nccl_m2n_refit_backend_requires_non_colocated_generation() -> None:
     config = deepcopy(basic_megatron_test_config)
